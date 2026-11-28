@@ -9,7 +9,7 @@ const TEXTE = [   // [encre, fond]
   ['muted', 'bg'], ['muted', 'surface'], ['muted', 'stage'], ['muted', 'fond-2'], ['muted', 'accent-fond'],
   ['accent-ink', 'accent'], ['accent-ink', 'accent-h'], ['accent-fort', 'accent-fond'], ['accent-fort', 'surface'],
   ['lien', 'surface'], ['lien', 'stage'], ['lien', 'accent-fond'],
-  ['ok', 'surface'], ['warn', 'surface'], ['warn', 'bg'], ['err', 'surface'], ['err', 'note-fond'],
+  ['ok', 'surface'], ['ok', 'ok-fond'], ['warn', 'surface'], ['warn', 'bg'], ['err', 'surface'], ['err', 'note-fond'],
   ['note-texte', 'note-fond'], ['rail-ink', 'rail'], ['rail-faible', 'rail'], ['rail-actif-ink', 'rail-actif'],
   ['page-texte', 'champ-fond'], ['champ-off-texte', 'champ-off'],
 ];

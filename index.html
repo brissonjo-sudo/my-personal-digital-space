@@ -45,13 +45,15 @@
   <link rel="stylesheet" href="modules/convertir/convertir.css">
   <link rel="stylesheet" href="modules/pdf/pdf.css">
   <link rel="stylesheet" href="modules/images/images.css">
+  <link rel="stylesheet" href="modules/texte/texte.css">
 
   <!-- Application : coeur (registre, routeur, passerelle), commun/pdfjs.js (worker PDF.js
        et scripts vérifiés), module Convertir (partage.js = code commun au fil principal
        et au worker ; markdown-dom.js, word-parties.js et vers-word.js : Markdown vers Word et PDF, analyseur
        marked chargé à la demande), puis module PDF (modèle de pages, export, miniatures, actions, annotations, visionneuse ; la
        bibliothèque d'écriture PDF n'est chargée qu'au premier export, voir commun/pdfjs.js), puis module Images
-       (métadonnées, traitement, interface ; aucune bibliothèque, le .zip utilise JSZip). Scripts classiques :
+       (métadonnées, traitement, interface ; aucune bibliothèque, le .zip utilise JSZip), puis module Texte
+       (outils en fonctions pures, interface ; aucune bibliothèque). Scripts classiques :
        l'application fonctionne aussi ouverte depuis le disque (file://). -->
   <script defer src="commun/coeur.js"></script>
   <script defer src="commun/icones.js"></script>
@@ -87,17 +89,14 @@
   <script defer src="modules/images/metadonnees.js"></script>
   <script defer src="modules/images/traitement.js"></script>
   <script defer src="modules/images/images.js"></script>
+  <script defer src="modules/texte/outils.js"></script>
+  <script defer src="modules/texte/texte.js"></script>
 </head>
 <body>
 <div class="mpds">
   <nav class="rail" aria-label="Modules">
     <div class="rail-marque" aria-hidden="true">M</div>
     <ul class="rail-liste" id="rail-liste"></ul>
-    <div class="rail-sep" aria-hidden="true"></div>
-    <!-- Modules à venir : emplacements réservés, non interactifs -->
-    <ul class="rail-liste rail-attente-liste">
-      <li class="rail-attente" aria-disabled="true"><svg class="icone" aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg> Texte <span class="sr-seul">(bientôt)</span></li>
-    </ul>
   </nav>
   <main class="mpds-contenu" id="mpds-contenu"></main>
 </div>

@@ -96,6 +96,13 @@ test('conversions fonctionnelles en file://, sous CSP et SRI', async ({ page }) 
   const [image] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /^Télécharger « photo/ }).click()]);
   expect(image.suggestedFilename()).toBe('photo (sans métadonnées).jpg');
   expect(fs.readFileSync(await image.path()).includes('Ville-Secrete')).toBe(false);
+  // Module Texte : rechercher/remplacer dans un worker blob: (interruptible), aussi en file://
+  await page.locator('.rail-lien[data-module="texte"]').click();
+  await page.locator('#txt-source').fill('un deux un');
+  await page.locator('#txt-motif').fill('un');
+  await page.locator('#txt-par').fill('1');
+  await page.getByRole('button', { name: 'Tout remplacer', exact: true }).click();
+  await expect(page.locator('#txt-source')).toHaveValue('1 deux 1');
   expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
   fs.rmSync(dossier, { recursive: true, force: true });
 });

@@ -149,4 +149,9 @@ h1, h2 { font-family: var(--police-titre); font-weight: 600; }
   .rail-liste { flex-direction: row; width: auto; }
   .rail-lien { flex-direction: row; gap: .5rem; min-height: 2.75rem; padding: .4rem .75rem; }
   .rail-sep, .rail-attente-liste { display: none; }
+  .rail-liste { min-width: 0; overflow-x: auto; }   /* défilement en dernier recours (≈ 320 px) */
+}
+/* Téléphone : quatre modules dans la largeur, icône au-dessus du nom */
+@media (max-width: 520px) {
+  .rail-lien { flex-direction: column; gap: .15rem; padding: .3rem .5rem; font-size: .75rem; }
 }
