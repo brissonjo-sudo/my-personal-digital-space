@@ -36,7 +36,7 @@
   <p class="txt-etat" id="txt-etat" role="status" aria-live="polite"></p>
   <div class="txt-outils">
     <fieldset class="txt-groupe"><legend>Nettoyer</legend>
-      <label><input type="checkbox" id="txt-n-lignes" checked> Recoller les lignes coupées (copie d'un PDF), césures retirées</label>
+      <label><input type="checkbox" id="txt-n-lignes"> Recoller les lignes coupées (copie d'un PDF), césures retirées</label>
       <label><input type="checkbox" id="txt-n-espaces" checked> Espaces en double</label>
       <label><input type="checkbox" id="txt-n-vides" checked> Lignes vides en trop</label>
       <label><input type="checkbox" id="txt-n-insecables"> Espaces insécables françaises (avant ; : ! ? », après «)</label>

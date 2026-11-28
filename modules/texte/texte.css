@@ -45,7 +45,7 @@
   font: .95rem/1.6 'Consolas', 'Fira Mono', monospace; border: 1px solid var(--border); border-radius: var(--radius);
 }
 .txt-diff ins { color: var(--ok); background: var(--ok-fond); text-decoration: underline; }
-.txt-diff del { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); text-decoration: line-through; }
+.txt-diff del { color: var(--err); text-decoration: line-through; }   /* couleurs vérifiées par contraste.spec.js */
 
 @media (max-width: 480px) {
   .txt-module { padding: 1.25rem 1rem; }

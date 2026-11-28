@@ -15,12 +15,17 @@ test('route par défaut : Convertir, monté ; rail : Convertir, PDF, Images, Tex
 });
 
 test('téléphone : les quatre modules tiennent dans la largeur du rail', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
   await ouvrirApp(page);
-  for (const lien of await page.locator('.rail-lien').all()) {
-    const b = await lien.boundingBox();
-    expect(b.x + b.width).toBeLessThanOrEqual(390);
+  for (const largeur of [360, 390, 430, 480, 520, 600]) {
+    await page.setViewportSize({ width: largeur, height: 844 });
+    for (const lien of await page.locator('.rail-lien').all()) {
+      const b = await lien.boundingBox();
+      expect(b.x + b.width, `largeur ${largeur}`).toBeLessThanOrEqual(largeur);
+    }
   }
+  // très étroit : la liste défile, la page ne déborde pas
+  await page.setViewportSize({ width: 300, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(300);
 });
 
 test('route inconnue : retour à Convertir', async ({ page }) => {

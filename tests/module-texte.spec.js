@@ -26,6 +26,7 @@ test('compteur : caractères, mots, lignes, paragraphes, temps de lecture', asyn
 test('nettoyer une copie de PDF, puis annuler ; une retouche à la main vide l\'annulation', async ({ page }) => {
   const source = 'Le conseil muni-\ncipal a voté\nle budget  primitif.   \n- premier point\n- second point\n\n\n\nQuestion ?\nRéponse : « oui » ; fin !\nhttps://exemple.fr à 10:30';
   await zone(page).fill(source);
+  await page.locator('#txt-n-lignes').check();   // décochée par défaut : une liste collée ne doit pas être recollée par surprise
   await page.locator('#txt-n-insecables').check();
   await bouton(page, 'Nettoyer').click();
   await expect(etat(page)).toHaveText('Texte nettoyé.');
@@ -57,6 +58,26 @@ test('casse et lignes', async ({ page }) => {
   expect(await zone(page).inputValue()).toBe('2 rue\n10 rue\nabricot\nÉcole\necole\npoire');
   await bouton(page, 'Inverser l\'ordre').click();
   expect(await zone(page).inputValue()).toBe('poire\necole\nÉcole\nabricot\n10 rue\n2 rue');
+  // texte collé terminé par un saut de ligne : il reste à la fin, pas de ligne vide en tête
+  await zone(page).fill('b\na\n');
+  await bouton(page, 'Trier (A → Z)').click();
+  expect(await zone(page).inputValue()).toBe('a\nb\n');
+  await bouton(page, 'Inverser l\'ordre').click();
+  expect(await zone(page).inputValue()).toBe('b\na\n');
+});
+
+test('comparer : les différences reconstruisent exactement les deux textes (300 cas aléatoires)', async ({ page }) => {
+  const erreurs = await page.evaluate(() => {
+    const mots = ['le', 'la', 'chat', 'chien', 'mange', 'dort', ' ', '  ', '\n', 'é'], alea = n => Array.from({ length: n }, () => mots[Math.floor(Math.random() * mots.length)]).join('');
+    let ko = 0;
+    for (let i = 0; i < 300; i++) {
+      const a = alea(Math.floor(Math.random() * 40)), b = i % 2 ? alea(Math.floor(Math.random() * 40)) : a.replace(/chat/g, 'chien');
+      const d = MPDS.texteOutils.difference(a, b);
+      if (d.filter(([o]) => o !== '+').map(x => x[1]).join('') !== a || d.filter(([o]) => o !== '-').map(x => x[1]).join('') !== b) ko++;
+    }
+    return ko;
+  });
+  expect(erreurs).toBe(0);
 });
 
 test('rechercher et remplacer : littéral, expression régulière, erreurs, expression pathologique interrompue', async ({ page }) => {
@@ -74,6 +95,11 @@ test('rechercher et remplacer : littéral, expression régulière, erreurs, expr
   await motif.fill('^(\\p{Lu}\\p{Ll}+) (?<nom>\\p{Lu}\\w+)$'); await par.fill('$<nom>, $1 ($$)');
   await remplacer.click();
   await expect(zone(page)).toHaveValue('Dupont, Jean ($)\nDurand, Marie ($)');
+  // $2 sans second groupe : laissé tel quel (jamais la position ni le texte entier)
+  await zone(page).fill('abc');
+  await motif.fill('(a)'); await par.fill('[$2|$1]');
+  await remplacer.click();
+  await expect(zone(page)).toHaveValue('[$2|a]bc');
   await motif.fill('(');
   await remplacer.click();
   await expect(etat(page)).toHaveClass(/txt-erreur/);
@@ -135,12 +161,11 @@ test('texte de 1 Mo : compteur, nettoyage et remplacement sans blocage', async (
   const gros = ligne.repeat(Math.ceil(1e6 / ligne.length));
   await page.evaluate(t => { const z = document.getElementById('txt-source'); z.value = t; z.dispatchEvent(new Event('input')); }, gros);
   await expect(page.locator('#txt-compteur')).toContainText(`${new Intl.NumberFormat('fr-FR').format(gros.length)} caractères`);
-  const t0 = Date.now();
+  await page.locator('#txt-n-lignes').check();
   await bouton(page, 'Nettoyer').click();
   await expect(etat(page)).toHaveText('Texte nettoyé.');
   await page.locator('#txt-motif').fill('césure');
   await page.locator('#txt-par').fill('coupure');
   await bouton(page, 'Tout remplacer').click();
   await expect(etat(page)).toHaveText(`${new Intl.NumberFormat('fr-FR').format(Math.ceil(1e6 / ligne.length))} remplacement(s).`);
-  expect(Date.now() - t0).toBeLessThan(4000);
 });

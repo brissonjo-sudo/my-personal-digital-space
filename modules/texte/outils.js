@@ -62,11 +62,12 @@
 
   // → { texte, retirees }
   function lignes(t, mode) {
-    const l = t.replace(/\r\n?/g, '\n').split('\n');
-    if (mode === 'trier') return { texte: l.sort(new Intl.Collator('fr', { numeric: true, sensitivity: 'base' }).compare).join('\n'), retirees: 0 };
-    if (mode === 'inverser') return { texte: l.reverse().join('\n'), retirees: 0 };
+    t = t.replace(/\r\n?/g, '\n');
+    const fin = t.endsWith('\n') ? '\n' : '', l = (fin ? t.slice(0, -1) : t).split('\n');   // saut final mis de côté
+    if (mode === 'trier') return { texte: l.sort(new Intl.Collator('fr', { numeric: true, sensitivity: 'base' }).compare).join('\n') + fin, retirees: 0 };
+    if (mode === 'inverser') return { texte: l.reverse().join('\n') + fin, retirees: 0 };
     const vues = new Set(), gardees = l.filter(x => !vues.has(x) && vues.add(x));
-    return { texte: gardees.join('\n'), retirees: l.length - gardees.length };
+    return { texte: gardees.join('\n') + fin, retirees: l.length - gardees.length };
   }
 
   // ---- Exécutées dans le worker : fonctions AUTONOMES (recopiées par toString, aucune variable extérieure) ----
@@ -78,15 +79,9 @@
     try {
       re = new RegExp(o.regex ? motif : motif.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gmu' + (o.casse ? '' : 'i'));
     } catch (err) { throw new Error('expression régulière invalide (' + err.message + ').'); }
-    let n = 0;
-    const texte = t.replace(re, (...m) => {
-      n++;
-      if (!o.regex) return par;   // texte littéral : « $1 » reste « $1 »
-      const groupes = typeof m[m.length - 1] === 'object' ? m[m.length - 1] : null;
-      return par.replace(/\$(\$|&|\d{1,2}|<[^>]+>)/g, (s, c) => c === '$' ? '$' : c === '&' ? m[0]
-        : c[0] === '<' ? (groupes && groupes[c.slice(1, -1)]) || '' : m[Number(c)] ?? '');
-    });
-    return { texte, n };
+    // remplacement natif : $1, $<nom>, $$, $& ; un $n sans groupe reste tel quel. Texte littéral : « $1 » reste « $1 »
+    const n = (t.match(re) || []).length;
+    return { texte: n ? t.replace(re, o.regex ? par : () => par) : t, n };
   }
 
   // Différence mot à mot (algorithme de Myers, mots et espaces comme unités) → [[op, texte]…], op ∈ '=', '-', '+'.
@@ -135,9 +130,8 @@
   function executer(f, args, delai = 5000) {
     const url = URL.createObjectURL(new Blob([SOURCE], { type: 'text/javascript' }));
     const w = new Worker(url);
-    URL.revokeObjectURL(url);
     return new Promise((ok, ko) => {
-      const fin = () => { clearTimeout(minuterie); w.terminate(); };
+      const fin = () => { clearTimeout(minuterie); w.terminate(); URL.revokeObjectURL(url); };
       const minuterie = setTimeout(() => { fin(); ko(new Error('opération interrompue au bout de ' + delai / 1000 + ' s (expression trop coûteuse ou texte trop long).')); }, delai);
       w.onmessage = e => { fin(); e.data.ok ? ok(e.data.r) : ko(new Error(e.data.message)); };
       w.onerror = e => { e.preventDefault(); fin(); ko(new Error(e.message || 'erreur du worker')); };
