@@ -133,6 +133,8 @@ test('interface, réencodage : orientation appliquée, réduite, convertie en We
   await traiter(page);
   await expect(page.locator('.img-resultat')).toContainText('50 × 100 px');   // 400 × 200 tournée d'un quart (orientation 6)
   await expect(page.locator('.img-avis')).toContainText('Converti en WebP.');
+  await expect(page.locator('.img-resultat')).not.toHaveClass(/img-plus-lourd/);
+  await expect(page.locator('.img-avis')).not.toContainText('plus lourd');
   const { nom, octets } = await telecharger(page, page.getByRole('button', { name: /^Télécharger « grande/ }));
   expect(nom).toBe('grande (optimisée).webp');
   expect(octets.subarray(8, 12).toString('latin1')).toBe('WEBP');
@@ -141,6 +143,26 @@ test('interface, réencodage : orientation appliquée, réduite, convertie en We
   // Orientation 6 : la moitié gauche (rouge) de la photo d'origine passe en haut
   const c = await couleurs(page, octets, [[25, 10], [25, 90]]);
   expect(rouge(c.px[0]) && bleu(c.px[1])).toBe(true);
+});
+
+test('photo JPEG convertie en PNG : averti au choix du format, résultat plus lourd signalé (pas en vert)', async ({ page }) => {
+  await ouvrirImages(page);
+  await page.evaluate(async () => MPDS.envoyer(await Fab.jpegAvecMeta('photo.jpg', { w: 300, h: 200, orientation: 1, bruit: true }), 'images'));
+  await page.getByLabel('Redimensionner, compresser ou convertir').check();
+  const aide = page.locator('#img-png-aide');
+  await expect(aide).toBeHidden();
+  await page.getByLabel('Format').selectOption('png');
+  await expect(aide).toBeVisible();
+  await expect(aide).toContainText('Pour une photo, choisissez JPEG ou WebP');
+  await traiter(page);
+  await expect(page.locator('.img-resultat')).toHaveClass(/img-plus-lourd/);
+  await expect(page.locator('.img-resultat')).toContainText('(+');
+  await expect(page.locator('.img-avis')).toHaveText(['Converti en PNG.',
+    'Plus lourd que l\'original : le PNG convient aux captures d\'écran et aux logos ; pour une photo, choisissez JPEG ou WebP.']);
+  const vert = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ok').trim());
+  expect(await page.locator('.img-resultat').evaluate(e => getComputedStyle(e).color)).not.toBe(await page.evaluate(v => { const s = document.createElement('span'); s.style.color = v; document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; }, vert));
+  await page.getByLabel('Format').selectOption('jpeg');
+  await expect(aide).toBeHidden();
 });
 
 test('réencodage plus lourd que l\'original nettoyé : l\'original est gardé, sans ses métadonnées', async ({ page }) => {
