@@ -135,6 +135,11 @@
 }
 .apercu-titre { font-weight: 600; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apercu-header-actions { display: flex; gap: .4rem; flex-shrink: 0; }
+.apercu-header-actions .btn[aria-pressed="true"] { background: var(--accent-fond); border-color: var(--accent-fort); color: var(--accent-fort); }
+@media (max-width: 480px) {   /* trois boutons : le nom du fichier passe au-dessus plutôt que d'être réduit à rien */
+  .apercu-header { flex-wrap: wrap; }
+  .apercu-titre { flex-basis: 100%; }
+}
 .apercu-note {
   background: var(--note-fond); color: var(--note-texte);
   border-bottom: 1px solid var(--note-bord);
@@ -146,6 +151,39 @@
   font-family: 'Consolas', 'Fira Mono', monospace;
   line-height: 1.6; white-space: pre-wrap;
   color: var(--text);
+}
+
+/* ---- Markdown mis en forme (aperçu et impression, markdown-dom.js) ---- */
+.md-doc { font-family: var(--police-texte); font-size: .95rem; white-space: normal; }
+.md-doc > * + * { margin-top: .6em; }
+.md-doc h1, .md-doc h2, .md-doc h3, .md-doc h4, .md-doc h5, .md-doc h6 { font-family: var(--police-titre); line-height: 1.25; margin-top: 1em; }
+.md-doc h1 { font-size: 1.6em; } .md-doc h2 { font-size: 1.35em; } .md-doc h3 { font-size: 1.15em; }
+.md-doc h4, .md-doc h5, .md-doc h6 { font-size: 1em; font-style: italic; }
+.md-doc ul, .md-doc ol { padding-left: 1.6em; }
+.md-doc li > ul, .md-doc li > ol { margin-top: .2em; }
+.md-doc blockquote { border-left: 3px solid var(--bord-ctrl); padding-left: .8em; color: var(--muted); font-style: italic; }
+.md-doc pre, .md-doc code { font-family: 'Consolas', 'Fira Mono', monospace; font-size: .88em; background: var(--fond-2); }
+.md-doc pre { padding: .6em .8em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-doc table { border-collapse: collapse; }
+.md-doc th, .md-doc td { border: 1px solid var(--bord-ctrl); padding: .25em .5em; vertical-align: top; }
+.md-doc img { max-width: 100%; height: auto; }
+.md-doc a { color: var(--lien); }
+.md-doc hr { border: 0; border-top: 1px solid var(--bord-ctrl); }
+.md-doc .md-html { font-family: 'Consolas', 'Fira Mono', monospace; font-size: .88em; white-space: pre-wrap; color: var(--muted); }
+.md-doc .md-image-absente { font-style: italic; color: var(--muted); }
+
+/* Impression (bouton PDF) : le document seul, en noir sur blanc, sur autant de pages que nécessaire */
+#mpds-impression { display: none; }
+@media print {
+  html.mpds-imprime, html.mpds-imprime body { background: #fff !important; color: #000; min-height: 0; }
+  html.mpds-imprime body > :not(#mpds-impression) { display: none !important; }
+  html.mpds-imprime #mpds-impression {
+    display: block; font-size: 11pt; line-height: 1.45; color: #000;
+    --text: #000; --muted: #333; --lien: #1f4e9c; --fond-2: #f2f2f2; --bord-ctrl: #888;
+  }
+  #mpds-impression h1, #mpds-impression h2, #mpds-impression h3 { break-after: avoid; }
+  #mpds-impression tr, #mpds-impression img, #mpds-impression pre { break-inside: avoid; }
+  @page { margin: 2cm; }
 }
 
 /* ---- Responsive ---- */

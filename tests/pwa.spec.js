@@ -116,6 +116,20 @@ test('écriture de PDF hors-ligne dès la première visite (pdf-lib précachée)
   expect(fs.readFileSync(await dl.path()).subarray(0, 5).toString()).toBe('%PDF-');
 });
 
+test('Markdown vers Word hors-ligne dès la première visite (marked précachée)', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await page.waitForFunction(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('marked.umd.js')), CACHE);
+  await context.setOffline(true);
+  await page.reload();
+  await ouvrirApp(page);
+  await page.evaluate(() => traiterFichiers([Fab.texte('hors-ligne.md', '# Titre\n\nTexte.\n')]));
+  const [dl] = await Promise.all([page.waitForEvent('download'),
+    page.locator('.journal-item', { hasText: 'hors-ligne.md' }).getByRole('button', { name: 'Word', exact: true }).click()]);
+  expect(dl.suggestedFilename()).toBe('hors-ligne.docx');
+  expect(fs.readFileSync(await dl.path()).subarray(0, 2).toString()).toBe('PK');
+});
+
 test('manifeste installable', async ({ page }) => {
   await ouvrirApp(page);
   const manifeste = await page.evaluate(async () => {

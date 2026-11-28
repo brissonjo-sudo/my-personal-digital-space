@@ -31,6 +31,9 @@ const PRECACHE = [
   './modules/convertir/convertir.css',
   './modules/convertir/partage.js',
   './modules/convertir/convertir.js',
+  './modules/convertir/markdown-dom.js',
+  './modules/convertir/word-parties.js',
+  './modules/convertir/vers-word.js',
   './modules/pdf/pdf.css',
   './modules/pdf/pages.js',
   './modules/pdf/export.js',
@@ -69,14 +72,15 @@ const PRECACHE = [
 ];
 // pdf-lib : précachée car « Enregistrer » est l'action centrale du module PDF (hors ligne dès la 1re
 // visite), mais à part : jsDelivr bloqué (proxy) ne doit pas faire échouer tout le précache
-const PRECACHE_OPTIONNEL = ['https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js'];
+// marked (Markdown vers Word et PDF) : même traitement
+const PRECACHE_OPTIONNEL = ['https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js', 'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js'];
 
 const LOCAUX = new Set(PRECACHE.filter(u => /^\.\/.+\.(js|css|woff2)$/.test(u)).map(u => new URL(u, self.location).href));
 
 // OCR (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
 const NPM = 'https://cdn.jsdelivr.net/npm';
-const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`];
+const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`, `${NPM}/marked@`];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -150,7 +154,7 @@ self.addEventListener('fetch', event => {
     const enCache = await caches.match(req);
     if (enCache) return enCache;
     const reponse = await fetch(req);
-    // Fichiers de l'OCR (~5 Mo) et pdf-lib (versions épinglées) : téléchargés au premier
+    // Fichiers de l'OCR (~5 Mo), pdf-lib et marked (versions épinglées) : téléchargés au premier
     // usage seulement, puis conservés pour un usage hors-ligne.
     if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && (reponse.ok || reponse.type === 'opaque')) {
       const cache = await caches.open(VERSION);
