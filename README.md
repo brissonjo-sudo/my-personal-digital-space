@@ -32,6 +32,15 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 
 PDF scanné ou photo de document : cliquez sur **« Reconnaître le texte (OCR) »** dans le journal de conversion.
 
+### 📄 Markdown → Word / PDF (sens inverse)
+
+1. **Déposez** un fichier `.md`, **collez** un texte, ou partez d'un document déjà converti : chaque ligne du journal porte les boutons **Word** et **PDF**.
+2. **Word** enregistre un `.docx` : titres (styles Titre 1 à 6 de Word), gras, italique, barré, code, listes à puces et numérotées imbriquées (chaque liste numérotée repart de son premier numéro), listes de tâches (☐ / ☒), tableaux (ligne d'en-tête répétée sur chaque page, alignement des colonnes), liens, citations, séparateurs, images (celles extraites par la conversion, ou intégrées en `data:` ; PNG, JPEG, GIF, les autres formats passent en PNG). Aucune métadonnée (auteur, dates) n'est écrite.
+3. **PDF** ouvre la fenêtre d'impression du navigateur avec le document seul, mis en page (A4, marges 2 cm) : choisissez **« Enregistrer au format PDF »**. Le texte reste sélectionnable.
+4. Dans l'**aperçu**, le bouton **« Mis en forme »** affiche le document comme il sera exporté.
+
+Le HTML présent dans le Markdown est montré comme du texte, jamais interprété ; seuls les liens `http`, `https` et `mailto` restent cliquables. Un en-tête YAML (propriétés Obsidian) n'est pas repris dans le document.
+
 ---
 
 ## 🖼️ Module Images
@@ -91,6 +100,7 @@ Détails techniques : voir [Sécurité](#sécurité).
 
 | Catégorie | Extensions | Ce qui est restitué | Moteur |
 | --- | --- | --- | --- |
+| Markdown | `.md`, `.markdown` | Repris tel quel, pour l'exporter en Word ou en PDF | — |
 | Word | `.docx` | Titres, listes, tableaux (cellules fusionnées comprises), images (extraites en fichiers), notes de bas de page | mammoth.js + Turndown |
 | LibreOffice Writer | `.odt` | Titres, mise en forme, listes, tableaux, images, notes de bas de page | JSZip |
 | PDF (texte) | `.pdf` | Titres, paragraphes, listes ; en-têtes et pieds de page répétés retirés | PDF.js |
@@ -116,6 +126,7 @@ Les **images** des documents sont enregistrées à côté du Markdown, dans `ima
 - ✅ **OCR des PDF scannés et des photos de documents** : reconnaissance du texte sur votre appareil, à la demande
 - ✅ **Aperçu** avant téléchargement (limité au début des très gros fichiers, pour rester instantané) et **copie en un clic** — toujours le fichier complet
 - ✅ **Téléchargement individuel** ou archive `.zip` complète, images comprises
+- ✅ **Markdown → Word (.docx) ou PDF** : un `.md`, un texte collé ou un document converti, mis en forme
 - ✅ **En-tête Obsidian** (case à cocher) : propriétés `title`, `source` et `date` en tête de chaque `.md`, choix mémorisé
 - ✅ **Hors ligne** : après une première visite, l'outil fonctionne sans connexion, et peut s'installer comme une application
 - ✅ **Interface fluide**, même pendant la conversion de gros tableurs
@@ -133,6 +144,7 @@ Les **images** des documents sont enregistrées à côté du Markdown, dans `ima
 - **Structure des PDF** : un PDF ne contient que du texte positionné ; titres et paragraphes sont déduits de la mise en page (taille de police, interlignes). Les mises en page complexes (plusieurs colonnes, tableaux) sont restituées imparfaitement. Un mot coupé en fin de ligne garde son trait d'union (« collec-tivités ») : sans dictionnaire, impossible de le distinguer d'un mot composé (« porte-monnaie »).
 - **Courriels** : format `.eml` uniquement, produit par Thunderbird, Outlook sur le web et le nouvel Outlook (*Télécharger*). L'Outlook classique enregistre en `.msg`, format non pris en charge. Les images distantes d'un courriel (souvent des pixels de suivi) ne sont pas recopiées, seul leur texte alternatif est gardé.
 - **Livres numériques** : les `.epub` protégés par DRM ne sont pas lisibles.
+- **Markdown → Word / PDF** : les notes de bas de page (`[^1]`) restent du texte ; une image distante (adresse `https://…`) n'est pas téléchargée, seul son texte alternatif est gardé. Le `.docx` a été ouvert sans erreur dans Word (Microsoft 365) ; LibreOffice n'a pas été essayé. Le PDF passe par la fenêtre d'impression, à valider soi-même.
 - **Images `.emf` / `.wmf`** (fréquentes dans les documents Office anciens) : extraites telles quelles, mais la plupart des lecteurs Markdown ne les affichent pas.
 - **Première visite** : une connexion internet est nécessaire pour télécharger les composants de l'outil (environ 3 Mo, une seule fois), plus environ 5 Mo au premier usage de l'OCR. Tout reste ensuite disponible hors ligne.
 
@@ -160,7 +172,7 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 - **Un dossier, zéro build** :
   - `index.html` — coquille : sécurité (CSP), bibliothèques, barre latérale
   - `commun/` — routeur entre modules (`#/convertir`…), passerelle de fichiers en mémoire, jetons et styles communs (`style.css`, identité « Registre » : marine sobre, thème sombre automatique), icônes SVG au trait (`icones.js`, aucune bibliothèque) et `polices/` (voir ci-dessous)
-  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`) et `images.js` (interface)
+  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Convertir, sens inverse : `markdown-dom.js` (analyse du Markdown, aperçu mis en forme et impression, sans `innerHTML`), `vers-word.js` (Markdown → WordprocessingML) et `word-parties.js` (styles, numérotation et parties fixes du `.docx`). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`) et `images.js` (interface)
   - Le dossier complet fonctionne aussi ouvert depuis le disque (`file://`), sans le mode hors ligne : scripts classiques uniquement, pas de modules ES
   - `sw.js` — service worker : cache hors ligne (fichier séparé obligatoire, doit être servi en HTTP(S) même-origine)
   - `manifest.webmanifest` — manifeste PWA (installation)
@@ -168,7 +180,7 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 - **Zéro framework** : JavaScript vanilla, pas de webpack, pas de build
 - **Conversions lourdes déléguées** : les tableurs / CSV / PowerPoint / OpenDocument sont parsés dans un **Web Worker** (construit à partir de la fonction `codePartage()` de `modules/convertir/partage.js`, sans duplication de code), avec repli automatique sur le fil principal si le worker ne peut pas démarrer
 - **Hors ligne (PWA)** : le service worker met en cache les bibliothèques à la première visite, et les fichiers de l'OCR à son premier usage
-- **Bibliothèques tierces** : chargées depuis [cdnjs.cloudflare.com](https://cdnjs.com), [cdn.sheetjs.com](https://cdn.sheetjs.com) pour SheetJS (plus publié sur cdnjs depuis la 0.18.5, vulnérable) et [jsDelivr](https://www.jsdelivr.com) pour l'OCR et l'écriture de PDF, versions épinglées, empreintes SRI vérifiées
+- **Bibliothèques tierces** : chargées depuis [cdnjs.cloudflare.com](https://cdnjs.com), [cdn.sheetjs.com](https://cdn.sheetjs.com) pour SheetJS (plus publié sur cdnjs depuis la 0.18.5, vulnérable) et [jsDelivr](https://www.jsdelivr.com) pour l'OCR, l'écriture de PDF et l'analyse du Markdown ([marked](https://marked.js.org) 18.2.0, chargé à la demande, ≈ 50 Ko), versions épinglées, empreintes SRI vérifiées
 - **Écriture de PDF** : [`@cantoo/pdf-lib`](https://github.com/cantoo-scribe/pdf-lib) 2.11.1 (fork maintenu de pdf-lib, qui n'est plus publié depuis 2021 et ne sait pas ouvrir un PDF chiffré, comme beaucoup de Cerfa). Chargée **à la demande** au premier enregistrement (≈ 600 Ko) : `MPDS.chargerScript` télécharge le fichier, vérifie son empreinte SRI, puis l'exécute depuis une URL `blob:`. Elle n'a donc pas de balise dans la page et la CSP est inchangée
 - **Polices auto-hébergées** : Source Serif 4 (titres) et Source Sans 3 (texte), sous-ensemble latin en woff2 dans `commun/polices/`, installées depuis les paquets npm `@fontsource/*` 5.3.1. Aucune requête vers un service de polices (la CSP n'autorise que `font-src 'self'`). Licence SIL Open Font License 1.1 : `commun/polices/LICENCE-OFL.txt`
 - **Accessibilité** : navigation clavier complète, contrastes vérifiés par un test (4,5:1 pour le texte, 3:1 pour les contrôles et le focus, thèmes clair et sombre), cibles d'au moins 36 px, focus visible, focus piégé dans la fenêtre d'aperçu, attributs ARIA, journal annoncé aux lecteurs d'écran (`aria-live`)
@@ -225,7 +237,7 @@ L'application ne demande ni compilation ni dépendance : `package.json` ne sert 
 - ✅ Images : compresser, redimensionner, convertir, retirer les métadonnées
 - ✅ PDF : caviarder
 - ✅ PDF : compresser
-- 🔭 Markdown → Word / PDF
+- ✅ Markdown → Word / PDF
 - 🔭 Outils texte : comparer, nettoyer, anonymiser
 - 🔭 OCR dans d'autres langues que le français
 - 🔭 Courriels Outlook `.msg`

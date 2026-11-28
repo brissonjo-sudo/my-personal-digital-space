@@ -13,6 +13,7 @@
     "@tesseract.js-data/fra": "1.0.0",
     "jszip": "3.10.1",
     "mammoth": "1.6.0",
+    "marked": "18.2.0",
     "papaparse": "5.4.1",
     "pdfjs-dist": "3.11.174",
     "tesseract.js": "7.0.0",

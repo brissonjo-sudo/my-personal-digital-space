@@ -692,6 +692,9 @@ async function convTxt(ab, nom) {
   return `# ${baseName(nom)}\n\n${texte.trim()}\n`;
 }
 
+// .md → Markdown tel quel (pour l'exporter en Word ou en PDF)
+const convMd = async ab => detecterEtDecoder(ab);
+
 // .html / .htm → Markdown (Turndown)
 async function convHtml(ab, nom, ctx) {
   const texte = detecterEtDecoder(ab);
@@ -1207,12 +1210,12 @@ const MARKUP_CONVERTIR = `<div class="app">
        role="button" tabindex="0"
        aria-label="Zone de dépôt — glissez vos fichiers ou appuyez sur Entrée pour ouvrir le sélecteur">
     <input type="file" id="input-fichiers" multiple
-           accept=".pdf,.docx,.doc,.odt,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.odp,.txt,.html,.htm,.eml,.epub,.png,.jpg,.jpeg,.webp"
+           accept=".pdf,.docx,.doc,.odt,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.odp,.txt,.html,.htm,.md,.markdown,.eml,.epub,.png,.jpg,.jpeg,.webp"
            aria-hidden="true" tabindex="-1">
     <div class="zone-depot-icone">${MPDS.icones.svg('deposer', 40)}</div>
     <p class="zone-depot-titre">Glissez vos fichiers ici</p>
     <p class="zone-depot-sub">ou <span>cliquez pour choisir</span>, ou collez un texte (Ctrl+V)</p>
-    <span class="formats-badge">PDF · Word · Excel · CSV · PowerPoint · LibreOffice · HTML · TXT · Courriels · EPUB · Images (OCR)</span>
+    <span class="formats-badge">PDF · Word · Excel · CSV · PowerPoint · LibreOffice · HTML · TXT · Markdown · Courriels · EPUB · Images (OCR)</span>
   </div>
 
   <!-- Hors de la zone de dépôt : un clic ici n'ouvre pas le sélecteur de fichiers -->
@@ -1245,12 +1248,14 @@ const MARKUP_CONVERTIR = `<div class="app">
     <div class="apercu-header">
       <span class="apercu-titre" id="apercu-titre"></span>
       <div class="apercu-header-actions">
+        <button class="btn btn-secondaire btn-petit" id="btn-mef" aria-pressed="false">${MPDS.icones.svg('apercu', 16)} Mis en forme</button>
         <button class="btn btn-secondaire btn-petit" id="btn-copier">${MPDS.icones.svg('copier', 16)} Copier</button>
         <button class="btn btn-secondaire btn-petit" id="btn-fermer-apercu">${MPDS.icones.svg('fermer', 16)} Fermer</button>
       </div>
     </div>
     <p class="apercu-note" id="apercu-note" role="status" hidden></p>
     <pre class="apercu-contenu" id="apercu-contenu" tabindex="0"></pre>
+    <div class="apercu-contenu md-doc" id="apercu-mef" tabindex="0" hidden></div>
   </div>
 </div>
 `;
@@ -1326,13 +1331,15 @@ function initUI(el) {
 
   // Fermer aperçu
   document.getElementById('btn-fermer-apercu').addEventListener('click', fermerApercu);
+  document.getElementById('btn-mef').addEventListener('click', e =>
+    basculerMiseEnForme(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
   apercuOverlay.addEventListener('click', e => { if (e.target === apercuOverlay) fermerApercu(); });
   surDocument('keydown', e => {
     if (!convertirActif()) return;
     if (e.key === 'Escape') { fermerApercu(); return; }
     // Focus trap dans la modale quand elle est ouverte (WCAG 2.4.3)
     if (e.key === 'Tab' && !apercuOverlay.hidden) {
-      const focusables = [...apercuOverlay.querySelectorAll('button, [tabindex="0"]')].filter(el => !el.disabled);
+      const focusables = [...apercuOverlay.querySelectorAll('button, [tabindex="0"]')].filter(el => !el.disabled && !el.hidden);
       if (!focusables.length) return;
       const premier = focusables[0], dernier = focusables[focusables.length - 1];
       if (e.shiftKey && document.activeElement === premier) { e.preventDefault(); dernier.focus(); }
@@ -1409,7 +1416,7 @@ function mettreAJourLigne(id, { icone, statut, msg, resultat, proposerOcr, cliqu
     nomSpan.classList.remove('non-cliquable');
     const { nomMd, images } = resultat;
     // resultat.md est lu au moment du clic : l'OCR peut le remplacer
-    const apercu = () => ouvrirApercu(nomMd, contenuMd(resultat));
+    const apercu = () => ouvrirApercu(nomMd, contenuMd(resultat), images);
 
     // Boutons d'action sous le message (construction DOM sécurisée)
     const actions = document.createElement('div');
@@ -1438,8 +1445,23 @@ function mettreAJourLigne(id, { icone, statut, msg, resultat, proposerOcr, cliqu
     avecIcone(btnPrev, 'apercu', 'Aperçu');
     btnPrev.addEventListener('click', apercu);
 
+    // Sens inverse : le Markdown (fichier .md, texte collé ou conversion) mis en forme
+    const btnWord = document.createElement('button');
+    btnWord.className = 'btn btn-secondaire btn-petit';
+    avecIcone(btnWord, 'telecharger', 'Word');
+    btnWord.title = 'Enregistrer en document Word (.docx)';
+    btnWord.addEventListener('click', () => exporter(li, btnWord, async () =>
+      telechargerBlob(await MPDS.versWord.docx(resultat.md, images), baseName(nomMd) + '.docx')));
+    const btnPdf = document.createElement('button');
+    btnPdf.className = 'btn btn-secondaire btn-petit';
+    avecIcone(btnPdf, 'pdf', 'PDF');
+    btnPdf.title = 'Imprimer ou enregistrer en PDF (choisir « Enregistrer au format PDF » dans la fenêtre d’impression)';
+    btnPdf.addEventListener('click', () => exporter(li, btnPdf, () => MPDS.markdown.imprimer(resultat.md, images, baseName(nomMd))));
+
     actions.appendChild(btnDl);
     actions.appendChild(btnPrev);
+    actions.appendChild(btnWord);
+    actions.appendChild(btnPdf);
 
     li.querySelector('.journal-corps').appendChild(actions);
 
@@ -1447,6 +1469,20 @@ function mettreAJourLigne(id, { icone, statut, msg, resultat, proposerOcr, cliqu
     nomSpan.addEventListener('click', apercu);
   } else {
     nomSpan.classList.add('non-cliquable');
+  }
+}
+
+// Export Word ou PDF : bouton désactivé pendant le travail ; un échec (bibliothèque inaccessible hors
+// ligne à la première visite, image illisible…) est écrit dans la ligne du journal
+async function exporter(li, bouton, travail) {
+  bouton.disabled = true;
+  const msg = li.querySelector('.journal-msg');
+  try {
+    await travail();
+  } catch (err) {
+    msg.textContent = `Export impossible : ${err.message || err}`;
+  } finally {
+    bouton.disabled = false;
   }
 }
 
@@ -1459,10 +1495,12 @@ function mettreAJourBoutonZip() {
 // Au-delà, afficher le texte fige la page (≈ 1,5 s pour 3 Mo) : on n'en montre
 // que le début. Copier et Télécharger portent toujours sur le fichier complet.
 const APERCU_MAX_CARACTERES = 1000000;   // un long roman ; ≈ 50 ms mesurés (100 ms pour 2 millions)
-let apercuMdComplet = '';
+let apercuMdComplet = '', apercuImages = [], apercuUrls = [], apercuJeton = 0;
 
-function ouvrirApercu(nom, md) {
+function ouvrirApercu(nom, md, images = []) {
   apercuMdComplet = md;
+  apercuImages = images;
+  basculerMiseEnForme(false);
   apercuTitre.textContent = baseName(nom) + '.md';
   const note = document.getElementById('apercu-note');
   if (md.length > APERCU_MAX_CARACTERES) {
@@ -1500,6 +1538,29 @@ async function copierTexte(texte) {
 
 function fermerApercu() {
   apercuOverlay.hidden = true;
+  basculerMiseEnForme(false);
+}
+
+// Aperçu mis en forme (titres, listes, tableaux, images) du texte affiché ; le Markdown brut reste l'affichage par défaut
+async function basculerMiseEnForme(actif) {
+  const btn = document.getElementById('btn-mef'), mef = document.getElementById('apercu-mef');
+  btn.setAttribute('aria-pressed', String(actif));
+  apercuUrls.forEach(u => URL.revokeObjectURL(u));
+  apercuUrls = [];
+  mef.replaceChildren();
+  mef.hidden = !actif;
+  apercuContenu.hidden = actif;
+  const jeton = ++apercuJeton;
+  if (!actif) return;
+  try {
+    const { fragment, urls } = await MPDS.markdown.dom(apercuContenu.textContent, apercuImages);
+    if (jeton !== apercuJeton) { urls.forEach(u => URL.revokeObjectURL(u)); return; }
+    apercuUrls = urls;
+    mef.replaceChildren(fragment);
+  } catch (err) {
+    mef.textContent = `Mise en forme impossible : ${err.message || err}`;
+  }
+  mef.focus();
 }
 
 // ---- En-tête YAML (propriétés Obsidian) ----
@@ -1564,6 +1625,7 @@ function verifierBibliotheques() {
   }
   // Toujours disponibles
   CONVERTISSEURS['.txt'] = convTxt;
+  CONVERTISSEURS['.md'] = CONVERTISSEURS['.markdown'] = convMd;
   for (const ext of EXTENSIONS_IMAGE_OCR) CONVERTISSEURS[ext] = convImage;
   if (window.TurndownService) {
     CONVERTISSEURS['.html'] = convHtml;
