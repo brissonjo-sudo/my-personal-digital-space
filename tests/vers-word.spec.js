@@ -193,4 +193,21 @@ test('Word : en-tête YAML (propriétés Obsidian) non repris dans le document',
   const doc = (await lireDocx(page, octets)).parties['word/document.xml'];
   expect(doc).toContain('Notes');
   expect(doc).not.toContain('Secret');
+  // un texte simplement encadré de deux séparateurs n'est pas un en-tête : il reste
+  const b = await versWord(page, 'cadre.md', '---\nTexte encadré\n---\nSuite.\n');
+  expect((await lireDocx(page, b.octets)).parties['word/document.xml']).toContain('Texte encadré');
+});
+
+test('Notes de bas de page (produites par Convertir) : appels et textes gardés, Word et aperçu', async ({ page }) => {
+  const md = 'Fin[^1] et suite[^2], encore[^3].\n\n[^1]: Ibid.\n[^2]: Voir "Le Monde"\n[^3]: https://exemple.fr/source\n';
+  const { octets } = await versWord(page, 'notes2.md', md);
+  const d = await lireDocx(page, octets), texte = d.parties['word/document.xml'].replace(/<[^>]+>/g, '');
+  for (const t of ['Fin[^1] et suite[^2], encore[^3].', '[^1]: Ibid.', '[^2]: Voir &quot;Le Monde&quot;', '[^3]: https://exemple.fr/source']) expect(texte).toContain(t);
+  expect(d.parties['word/_rels/document.xml.rels']).not.toContain('Ibid');
+  await page.locator('.journal-item', { hasText: 'notes2.md' }).getByRole('button', { name: 'Aperçu' }).click();
+  await page.getByRole('button', { name: 'Mis en forme' }).click();
+  const mef = page.locator('#apercu-mef');
+  await expect(mef).toContainText('Fin[^1] et suite[^2], encore[^3].');
+  await expect(mef).toContainText('[^1]: Ibid.');
+  await expect(mef).toContainText('[^2]: Voir "Le Monde"');
 });

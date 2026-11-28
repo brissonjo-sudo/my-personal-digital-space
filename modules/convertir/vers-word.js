@@ -10,8 +10,9 @@
   const EMU_MAX = LARGEUR * 635;            // la même, en EMU (1 twip = 635 EMU)
 
   // Caractères interdits en XML 1.0 (contrôles, surrogats isolés) : retirés, sinon Word refuse le fichier
-  const INTERDITS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-  const xml = s => String(s).replace(INTERDITS, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // (une paire de surrogats valide est gardée ; sans lookbehind, pour les Safari anciens)
+  const INTERDITS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g;
+  const xml = s => String(s).replace(INTERDITS, c => c.length === 2 ? c : '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
   // Run de texte ; f = { b, i, s, code, lien }. Ordre des enfants de rPr imposé par le schéma.
   function run(t, f = {}) {

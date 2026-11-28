@@ -8,8 +8,19 @@
   'use strict';
   const URL_LIB = 'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js';
 
-  // En-tête YAML (option Obsidian) : ce sont des propriétés, pas du contenu
-  const sansEntete = md => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+  // En-tête YAML (option Obsidian) : ce sont des propriétés, pas du contenu ; reconnu à sa première ligne « clé: »
+  // (un texte encadré de deux séparateurs --- reste du contenu)
+  const sansEntete = md => md.replace(/^---\r?\n(?=[\w-]+[ \t]*:)[\s\S]*?\r?\n---\r?\n/, '');
+  // Notes de bas de page (Convertir en produit depuis Word et ODT) : marked ne les connaît pas. Il prendrait
+  // « [^1]: Ibid. » pour une définition de lien (jamais affichée) et « [^1] » pour un lien : les deux restent du texte.
+  function notes(liste) {
+    window.marked.walkTokens(liste, j => {
+      if (j.type === 'link' && j.raw.startsWith('[^')) { j.type = 'text'; j.text = j.raw; delete j.tokens; }
+    });
+    return liste.map(j => j.type === 'def' && j.tag.startsWith('^')
+      ? { type: 'paragraph', raw: j.raw, tokens: window.marked.Lexer.lexInline(j.raw.trim()) }
+      : j.type === 'blockquote' ? { ...j, tokens: notes(j.tokens) } : j);
+  }
   // Case à cocher d'une liste de tâches : marked la pose en bloc avant le texte ; replacée en tête de ce texte
   function cases(liste) {
     for (const j of liste) {
@@ -25,7 +36,7 @@
   }
   async function jetons(md) {
     await MPDS.chargerScript(URL_LIB);
-    return cases(window.marked.lexer(sansEntete(md), { gfm: true }));
+    return notes(cases(window.marked.lexer(sansEntete(md), { gfm: true })));
   }
 
   // Entités nommées (&amp; &eacute;…) : marked ne décode que les numériques. Le parseur ne reçoit que l'entité.
