@@ -182,6 +182,18 @@ function neutraliserLiens(doc) {
   }
 }
 
+// Lien sans adresse (relation sans « Target », produite par certains générateurs de .docx) : Word l'ignore,
+// mais mammoth (1.6 à 1.13 au moins) plante en écrivant href. Le lien est retiré, son texte gardé ;
+// tout le document est parcouru, notes de bas de page et commentaires compris.
+function liensSansAdresse(noeud, vus = new Set()) {
+  if (!noeud || typeof noeud !== 'object' || vus.has(noeud)) return noeud;
+  vus.add(noeud);
+  const aplatir = c => c && c.type === 'hyperlink' && c.href == null && !c.anchor ? c.children.flatMap(aplatir) : [c];
+  if (Array.isArray(noeud.children)) noeud.children = noeud.children.flatMap(aplatir);
+  for (const v of Object.values(noeud)) liensSansAdresse(v, vus);
+  return noeud;
+}
+
 // .docx → Markdown (mammoth + Turndown). Les images sont extraites en fichiers
 // (ctx.dossierImages) au lieu d'être recopiées en base64 dans le Markdown, ce
 // qui le rendait illisible et pouvait le faire peser plusieurs Mo.
@@ -195,6 +207,7 @@ async function convDocx(ab, nom, ctx) {
       images.push(entree);
       return image.readAsArrayBuffer().then(data => { entree.data = data; return { src: entree.chemin }; });
     }),
+    transformDocument: liensSansAdresse,
   });
   return { md: notesWordEnMarkdown(res.value, creerTurndown()), images };
 }

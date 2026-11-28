@@ -140,8 +140,8 @@
     `<pic:nvPicPr><pic:cNvPr id="1" name="img"/><pic:cNvPicPr/></pic:nvPicPr>` +
     `<pic:blipFill><a:blip r:embed="${rId}"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic>` +
     `</wp:inline></w:drawing></w:r></w:p>`;
-  // corps : XML des paragraphes ; images : { rId: base64Png }
-  async function docx(nom, corps, images = {}) {
+  // corps : XML des paragraphes ; images : { rId: base64Png } ; liens : { rId: adresse, ou null pour une relation sans Target }
+  async function docx(nom, corps, images = {}, liens = {}) {
     const zip = new JSZip();
     zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
@@ -158,6 +158,9 @@
       zip.file(`word/media/image${i + 1}.png`, b64VersOctets(b64));
       rels += `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`;
     });
+    for (const [rId, url] of Object.entries(liens)) {
+      rels += `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"${url == null ? '' : ` Target="${xml(url)}"`} TargetMode="External"/>`;
+    }
     zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`);
     zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document ${W_NS}><w:body>${corps}</w:body></w:document>`);
     return new File([await zip.generateAsync({ type: 'arraybuffer' })], nom);
