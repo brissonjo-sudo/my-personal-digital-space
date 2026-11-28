@@ -3,15 +3,24 @@
 
 const { test, expect, ouvrirApp } = require('./aide');
 
-test('route par défaut : Convertir, monté ; rail : Convertir, PDF, Images, puis Texte à venir', async ({ page }) => {
+test('route par défaut : Convertir, monté ; rail : Convertir, PDF, Images, Texte', async ({ page }) => {
   await ouvrirApp(page);
   expect(await page.evaluate(() => location.hash)).toBe('#/convertir');
   await expect(page.locator('section[data-module="convertir"]')).toBeVisible();
   await expect(page.locator('#zone-depot')).toBeVisible();
-  await expect(page.locator('.rail-lien')).toHaveText(['Convertir', 'PDF', 'Images']);
-  await expect(page.locator('.rail-attente')).toHaveText(['Texte (bientôt)']);
+  await expect(page.locator('.rail-lien')).toHaveText(['Convertir', 'PDF', 'Images', 'Texte']);
+  await expect(page.locator('.rail-attente')).toHaveCount(0);   // plus aucun module « bientôt »
   await expect(page.locator('.rail-lien').first()).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveTitle('My Personal Digital Space');
+});
+
+test('téléphone : les quatre modules tiennent dans la largeur du rail', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ouvrirApp(page);
+  for (const lien of await page.locator('.rail-lien').all()) {
+    const b = await lien.boundingBox();
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+  }
 });
 
 test('route inconnue : retour à Convertir', async ({ page }) => {

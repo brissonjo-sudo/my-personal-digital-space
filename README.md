@@ -9,6 +9,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | Module | État |
 | --- | --- |
 | 📝 **Convertir** : documents bureautiques → Markdown | ✅ disponible |
+| 📝 **Convertir** : Markdown → Word (`.docx`) ou PDF (impression), aperçu mis en forme | ✅ disponible |
 | 📑 **PDF** : visionneuse (pages, miniatures, zoom) | ✅ disponible |
 | 📑 **PDF** : gérer les pages (pivoter, supprimer, réordonner, fusionner, extraire, enregistrer) | ✅ disponible |
 | 📑 **PDF** : annoter (surligneur, texte, dessin, gomme, annuler/rétablir), figé dans la page à l'export | ✅ disponible |
@@ -17,6 +18,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | 📑 **PDF** : compresser (sans perte, contenu inchangé ; ou pages en image, pour les scans), poids avant / après affichés | ✅ disponible |
 | 📑 **PDF** : remplir les formulaires (AcroForm : texte, cases, boutons radio, listes), aplatis à l'export ; PDF chiffrés sans mot de passe d'ouverture pris en charge (testé sur fichiers générés, pas encore sur de vrais Cerfa) | ✅ disponible |
 | 📑 → 📝 **Passerelle** : « Convertir en Markdown » envoie le PDF tel qu'affiché (pages, annotations, formulaire) au module Convertir, en mémoire | ✅ disponible |
+| 🔤 **Texte** : compter, nettoyer une copie de PDF, changer la casse, trier et dédoublonner des lignes, rechercher et remplacer (expressions régulières comprises), comparer deux versions mot à mot | ✅ disponible |
 | 🖼️ **Images** : retirer les métadonnées sans perte (position GPS, appareil, dates, vidéo cachée), redimensionner, compresser, convertir (JPEG, PNG, WebP), par lot en `.zip` ; « Lire le texte » envoie l'image au module Convertir (OCR) | ✅ disponible |
 
 ---
@@ -52,6 +54,20 @@ Le HTML présent dans le Markdown est montré comme du texte, jamais interprét�
 3. **Traitez**, puis **téléchargez** chaque image, ou tout en `.zip`.
 
 Photo tournée par son EXIF (portrait pris au téléphone) : en retrait sans perte, un EXIF minimal ne contenant **que l'orientation** est réécrit, pour qu'elle reste droite ; rien d'autre ne subsiste (ni position, ni appareil, ni date). Les photos HEIC (iPhone) ne sont pas lisibles par les navigateurs : un message explique comment obtenir du JPEG.
+
+---
+
+## 🔤 Module Texte
+
+Collez, tapez ou ouvrez un `.txt` / `.md` (encodage détecté), puis :
+- **Compteur** : caractères (avec et sans espaces), mots (« l'état » et « porte-monnaie » comptent pour un), lignes, paragraphes, temps de lecture.
+- **Nettoyer** : recoller les lignes d'un copier-coller de PDF (paragraphes et listes respectés ; une césure suivie d'une minuscule est retirée), espaces en double, lignes vides en trop ; en option, espaces insécables françaises (fine avant `; ! ?`, insécable avant `:` et `»`, après `«`), posées seulement à la place d'une espace existante (`10:30` et `https://` restent intacts).
+- **Casse** : MAJUSCULES, minuscules, début de phrase, Chaque Mot.
+- **Lignes** : trier (ordre français, nombres dans l'ordre numérique : 2 avant 10), retirer les doublons, inverser.
+- **Rechercher et remplacer** : texte littéral (par défaut) ou expression régulière (`^` et `$` en début et fin de ligne, `$1`, `$<nom>` dans le remplacement), avec ou sans respect des majuscules. Une expression trop coûteuse est interrompue au bout de 5 s, le texte reste intact.
+- **Comparer** avec une autre version : différences mot à mot, ajouts soulignés en vert, retraits barrés en rouge.
+
+**Annuler** revient sur les 20 dernières opérations, tant que le texte n'a pas été retouché à la main. **Copier** et **Télécharger** portent sur le texte entier. Rien n'est conservé : fermer l'onglet efface le texte.
 
 ---
 
@@ -172,7 +188,7 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 - **Un dossier, zéro build** :
   - `index.html` — coquille : sécurité (CSP), bibliothèques, barre latérale
   - `commun/` — routeur entre modules (`#/convertir`…), passerelle de fichiers en mémoire, jetons et styles communs (`style.css`, identité « Registre » : marine sobre, thème sombre automatique), icônes SVG au trait (`icones.js`, aucune bibliothèque) et `polices/` (voir ci-dessous)
-  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Convertir, sens inverse : `markdown-dom.js` (analyse du Markdown, aperçu mis en forme et impression, sans `innerHTML`), `vers-word.js` (Markdown → WordprocessingML) et `word-parties.js` (styles, numérotation et parties fixes du `.docx`). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`) et `images.js` (interface)
+  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Convertir, sens inverse : `markdown-dom.js` (analyse du Markdown, aperçu mis en forme et impression, sans `innerHTML`), `vers-word.js` (Markdown → WordprocessingML) et `word-parties.js` (styles, numérotation et parties fixes du `.docx`). Module Texte : `outils.js` (fonctions pures ; rechercher/remplacer et comparer dans un worker interruptible) et `texte.js` (interface). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`) et `images.js` (interface)
   - Le dossier complet fonctionne aussi ouvert depuis le disque (`file://`), sans le mode hors ligne : scripts classiques uniquement, pas de modules ES
   - `sw.js` — service worker : cache hors ligne (fichier séparé obligatoire, doit être servi en HTTP(S) même-origine)
   - `manifest.webmanifest` — manifeste PWA (installation)
@@ -238,7 +254,8 @@ L'application ne demande ni compilation ni dépendance : `package.json` ne sert 
 - ✅ PDF : caviarder
 - ✅ PDF : compresser
 - ✅ Markdown → Word / PDF
-- 🔭 Outils texte : comparer, nettoyer, anonymiser
+- ✅ Outils texte : compter, nettoyer, casse, lignes, rechercher/remplacer, comparer
+- 🔭 Texte : anonymiser
 - 🔭 OCR dans d'autres langues que le français
 - 🔭 Courriels Outlook `.msg`
 - 🔭 Interface mobile optimisée (actuellement responsive mais perfectible)
