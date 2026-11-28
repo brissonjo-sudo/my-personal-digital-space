@@ -44,8 +44,9 @@
       </select></label>
       <label class="img-champ" id="img-valeur-champ" hidden><span id="img-valeur-nom">Pixels</span> <input type="number" id="img-valeur" min="1" max="20000" value="1920" required></label>
       <label class="img-champ">Format <select id="img-format">
-        <option value="origine">Identique à l'original</option><option value="jpeg">JPEG</option><option value="webp">WebP</option><option value="png">PNG (sans perte)</option>
+        <option value="origine">Identique à l'original</option><option value="jpeg">JPEG</option><option value="webp">WebP</option><option value="png">PNG (captures d'écran, logos)</option>
       </select></label>
+      <p class="img-aide img-png-aide" id="img-png-aide" hidden>Le PNG ne rend pas la qualité déjà perdue : une photo JPEG convertie en PNG devient bien plus lourde (souvent 5 à 15 fois). Pour une photo, choisissez JPEG ou WebP.</p>
       <label class="img-champ" id="img-qualite-champ">Qualité <input type="range" id="img-qualite" min="10" max="100" step="5" value="80"> <output id="img-qualite-v">80</output></label>
     </div>
     <div class="img-actions">
@@ -75,6 +76,7 @@
     q.valeurChamp.hidden = r.taille.mode === 'origine';
     q.valeur.disabled = q.options.hidden || q.valeurChamp.hidden;   // champ masqué : hors validation du formulaire
     q.qualiteChamp.hidden = r.format === 'png';
+    q.pngAide.hidden = r.format !== 'png';
     q.qualiteV.value = q.qualite.value;
     q.traiter.disabled = occupe;
     q.traiter.textContent = occupe ? 'Traitement en cours…' : 'Traiter les images';
@@ -98,7 +100,7 @@
     else if (r) {
       const gain = Math.round((1 - r.blob.size / f.size) * 100);
       infos.append(
-        el('span', { className: 'img-resultat', textContent: '→ ' + poids(r.blob.size) + ' · ' + r.w + ' × ' + r.h + ' px' + (gain > 0 ? ' (−' + gain + ' %)' : gain < 0 ? ' (+' + -gain + ' %)' : '') }),
+        el('span', { className: 'img-resultat' + (gain < 0 ? ' img-plus-lourd' : ''), textContent: '→ ' + poids(r.blob.size) + ' · ' + r.w + ' × ' + r.h + ' px' + (gain > 0 ? ' (−' + gain + ' %)' : gain < 0 ? ' (+' + -gain + ' %)' : '') }),
         el('span', { className: 'img-retires', textContent: r.retires.length ? 'Retiré : ' + r.retires.join(', ') + '.' : 'Aucune métadonnée trouvée.' }),
         ...r.avis.map(a => el('span', { className: 'img-avis', textContent: a })));
       actions.append(bouton('Télécharger', 'img-btn-primaire', () => T().telecharger(r.blob, r.nom), 'telecharger', 'Télécharger « ' + r.nom + ' »'));
@@ -174,7 +176,7 @@
     const $ = id => section.querySelector('#img-' + id);
     q = { depot: $('depot'), fichier: $('fichier'), form: $('reglages'), options: $('options'), taille: $('taille'), valeur: $('valeur'),
       valeurChamp: $('valeur-champ'), valeurNom: $('valeur-nom'), format: $('format'), qualite: $('qualite'), qualiteChamp: $('qualite-champ'),
-      qualiteV: $('qualite-v'), traiter: $('traiter'), zip: $('zip'), etat: $('etat'), liste: $('liste') };
+      pngAide: $('png-aide'), qualiteV: $('qualite-v'), traiter: $('traiter'), zip: $('zip'), etat: $('etat'), liste: $('liste') };
     const choisir = () => q.fichier.click();
     q.depot.addEventListener('click', choisir);
     $('ajouter').addEventListener('click', choisir);
