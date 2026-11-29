@@ -234,3 +234,69 @@ test('passerelle : « Lire le texte » envoie l\'image traitée au module Conver
   await expect(page).toHaveURL(/#\/convertir$/);
   await expect(page.locator('.journal-nom')).toHaveText(['scan (sans métadonnées).png']);
 });
+
+// ---- Créer un PDF ----
+// Pages (taille, en points), images posées (dimensions en pixels) et couleur de deux points de chaque page, lues par PDF.js
+const lirePdf = (page, octets, points) => page.evaluate(async ({ o, points }) => {
+  const d = await (await MPDS.pdfjs.ouvrir(new Uint8Array(o).buffer)).promise, sortie = [];
+  for (let i = 1; i <= d.numPages; i++) {
+    const p = await d.getPage(i), v = p.getViewport({ scale: 0.5 });
+    const ops = await p.getOperatorList(), images = [];
+    ops.fnArray.forEach((fn, k) => { if (fn === pdfjsLib.OPS.paintImageXObject) images.push(ops.argsArray[k][0]); });
+    const dims = await Promise.all(images.map(n => new Promise(r => p.objs.get(n, img => r([img.width, img.height])))));
+    const c = Object.assign(document.createElement('canvas'), { width: v.width, height: v.height });
+    await p.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+    const x = c.getContext('2d');
+    sortie.push({ taille: [Math.round(v.width * 2), Math.round(v.height * 2)], images: dims,
+      px: points.map(([u, w]) => [...x.getImageData(Math.round(u * v.width), Math.round(w * v.height), 1, 1).data]) });
+  }
+  return sortie;
+}, { o: [...octets], points });
+
+test('Créer un PDF : une page A4 par image dans l\'ordre, portrait ou paysage, photo droite, aucune métadonnée, illisible nommée', async ({ page }) => {
+  await ouvrirImages(page);
+  await page.evaluate(async () => {
+    for (const f of [await Fab.jpegAvecMeta('portrait.jpg', { orientation: 6 }), new File(['pas une image'], 'abime.jpg'), await Fab.pngAvecMeta('capture.png')]) {
+      await MPDS.envoyer(f, 'images');
+    }
+  });
+  await page.getByRole('button', { name: 'Créer un PDF' }).click();
+  await expect(page).toHaveURL(/#\/pdf$/);
+  await expect(page.locator('#pdf-nom')).toHaveText('images.pdf');
+  await expect(page.locator('#pdf-nb')).toHaveText('2 pages');
+  await expect(page.locator('#pdf-etat')).toContainText('« abime.jpg » non ajoutée : Image illisible');
+  await expect(page.locator('#pdf-modif')).toContainText('non enregistrées');   // créé en mémoire : à enregistrer
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Enregistrer le PDF', exact: true }).click()]);
+  const octets = fs.readFileSync(await dl.path());
+  for (const s of [...SECRETS_JPEG, ...SECRETS_PNG, 'Exif', 'icc-garde']) expect(contient(octets, s), s).toBe(false);
+  expect(octets.toString('latin1').match(/\/DCTDecode/g)).toHaveLength(1);   // la photo en JPEG, la capture en PNG (sans perte)
+  const [p1, p2] = await lirePdf(page, octets, [[0.5, 0.3], [0.5, 0.7]]);
+  expect(p1.taille).toEqual([595, 842]);       // photo 40 × 20 tournée (orientation 6) : 20 × 40, page en portrait
+  expect(p1.images).toEqual([[20, 40]]);       // petite image : jamais agrandie en pixels
+  expect(rouge(p1.px[0]) && bleu(p1.px[1])).toBe(true);   // gauche rouge → haut après rotation : droite
+  expect(p2.taille).toEqual([842, 595]);       // capture 40 × 20 : paysage
+  expect(p2.images).toEqual([[40, 20]]);
+});
+
+test('Créer un PDF : une grande photo est réduite à 300 ppp ; une seule image donne son nom ; aucune lisible : rien envoyé', async ({ page }) => {
+  await ouvrirImages(page);
+  await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 4000, height: 3000 }), x = c.getContext('2d');
+    x.fillStyle = '#e00000'; x.fillRect(0, 0, 2000, 3000); x.fillStyle = '#0000e0'; x.fillRect(2000, 0, 2000, 3000);
+    await MPDS.envoyer(new File([await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9))], 'grande.jpg', { type: 'image/jpeg' }), 'images');
+  });
+  await page.getByRole('button', { name: 'Créer un PDF' }).click();
+  await expect(page.locator('#pdf-nom')).toHaveText('grande.pdf');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Enregistrer le PDF', exact: true }).click()]);
+  const [p] = await lirePdf(page, fs.readFileSync(await dl.path()), [[0.25, 0.5], [0.75, 0.5]]);
+  expect(p.taille).toEqual([842, 595]);
+  expect(p.images).toEqual([[2992, 2244]]);    // 4:3 limitée par la hauteur utile (190 mm) : 2244 px à 300 ppp
+  expect(rouge(p.px[0]) && bleu(p.px[1])).toBe(true);
+
+  await page.locator('.rail-lien[data-module="images"]').click();
+  await page.getByRole('button', { name: 'Tout retirer' }).click();
+  await page.evaluate(() => MPDS.envoyer(new File(['rien'], 'x.png'), 'images'));
+  await page.getByRole('button', { name: 'Créer un PDF' }).click();
+  await expect(page.locator('#img-etat')).toContainText('Aucune image lisible : PDF non créé. « x.png » non ajoutée');
+  await expect(page).toHaveURL(/#\/images$/);
+});

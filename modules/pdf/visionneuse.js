@@ -285,5 +285,14 @@
     if (q) { annot.detruire(); fermerDocument(); }
   }
 
-  MPDS.enregistrer({ id: ID, titre: 'PDF', icone: 'pdf', monter, demonter, surFichier: ouvrir });
+  // Passerelle : options.avis affichés à l'ouverture ; options.nonEnregistre (créé en mémoire) : signalé à enregistrer
+  async function surFichier(fichier, options = {}) {
+    const ok = await ouvrir(fichier);
+    if (!ok) return ok;
+    if (options.nonEnregistre) { modele.marquerModifie(); actions.maj(); }
+    if (options.avis && options.avis.length) message(options.avis.join(' '), true);
+    return ok;
+  }
+
+  MPDS.enregistrer({ id: ID, titre: 'PDF', icone: 'pdf', monter, demonter, surFichier });
 })();

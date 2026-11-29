@@ -52,6 +52,7 @@
     <div class="img-actions">
       <button type="submit" class="img-btn img-btn-primaire" id="img-traiter">Traiter les images</button>
       <button type="button" class="img-btn" id="img-zip" hidden>${i('telecharger', 18)} Tout télécharger (.zip)</button>
+      <button type="button" class="img-btn" id="img-pdf" title="Une page A4 par image, dans l'ordre de la liste, sans métadonnées">${i('pdf', 18)} Créer un PDF</button>
       <button type="button" class="img-btn" id="img-ajouter">${i('ajouter', 18)} Ajouter</button>
       <button type="button" class="img-btn" id="img-vider">Tout retirer</button>
     </div>
@@ -81,7 +82,7 @@
     q.traiter.disabled = occupe;
     q.traiter.textContent = occupe ? 'Traitement en cours…' : 'Traiter les images';
     q.zip.hidden = reussis().length < 2;
-    for (const b of module.querySelectorAll('#img-vider, #img-ajouter, #img-zip, .img-retirer')) b.disabled = occupe;
+    for (const b of module.querySelectorAll('#img-vider, #img-ajouter, #img-zip, #img-pdf, .img-retirer')) b.disabled = occupe;
   }
 
   function dessiner(e) {
@@ -163,6 +164,23 @@
     majEtat();
   }
 
+  // Les images de la liste (telles qu'ajoutées), dans l'ordre, en un PDF ouvert dans le module PDF : pages à
+  // réordonner, compresser, enregistrer. Les illisibles y sont nommées ; aucune lisible : rien n'est envoyé.
+  async function creerPdf() {
+    if (occupe || !elements.length) return;
+    occupe = true; majEtat();
+    const mon = ++jeton, lot = elements.map(e => e.fichier);
+    let r;
+    try { r = await MPDS.imgVersPdf.creer(lot, (k, n) => { if (mon === jeton) message('PDF : image ' + k + ' sur ' + n + '…'); }); }
+    catch (err) { r = { erreurs: ['PDF non créé : ' + err.message] }; }
+    if (mon !== jeton) return;   // module démonté entre-temps
+    occupe = false; majEtat();
+    if (!r.octets) { message((r.pages === 0 ? 'Aucune image lisible : PDF non créé. ' : '') + r.erreurs.join(' ')); return; }
+    message('');
+    const nom = lot.length === 1 ? (lot[0].name.replace(/\.[^.]*$/, '') || 'image') + '.pdf' : 'images.pdf';
+    MPDS.envoyer(new File([r.octets], nom, { type: 'application/pdf' }), 'pdf', { avis: r.erreurs, nonEnregistre: true });
+  }
+
   async function toutTelecharger() {
     const ok = reussis();
     if (occupe || ok.length < 2) return;
@@ -183,6 +201,7 @@
     q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; ajouter(f); });
     $('vider').addEventListener('click', vider);
     q.zip.addEventListener('click', toutTelecharger);
+    $('pdf').addEventListener('click', creerPdf);
     q.form.addEventListener('submit', e => { e.preventDefault(); traiter(); });
     q.taille.addEventListener('change', () => {
       const pc = q.taille.value === 'pourcent';
