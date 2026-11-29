@@ -294,3 +294,99 @@ test('passerelle Markdown après caviardage : le nom n\'est pas transmis au modu
   const md = await page.evaluate(() => __resume().resultats.map(r => r.md).join('\n'));
   expect(md).not.toMatch(/dupont/i);
 });
+
+// Données personnelles (donnees-perso.js) : page 1 = une de chaque, téléphone coupé entre deux morceaux de texte ;
+// page 2 = e-mail dans l'adresse d'un lien ; page 3 = scan ; page 4 = pièges (date, montant, numéro de 15 chiffres
+// à clé fausse, IBAN à clé fausse, plaques impossibles). Renvoie les abscisses des valeurs de la page 1 (Helvetica 12).
+async function ouvrirDonnees(page) {
+  const x = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, StandardFonts, PDFName, PDFString } = PDFLib;
+    const d = await PDFDocument.create(), f = await d.embedFont(StandardFonts.Helvetica), l = t => f.widthOfTextAtSize(t, 12);
+    const ecrire = (p, t, y, x = 72) => p.drawText(t, { x, y, size: 12, font: f });
+    const p1 = d.addPage([595, 842]);
+    ecrire(p1, 'Contact : jean.dupont@exemple.fr', 760);
+    ecrire(p1, 'Tel. 06 12 34 56 78 ou +33 6 12 34 56 79', 740);
+    ecrire(p1, 'Fax 01 23 45', 720); ecrire(p1, '67 89', 720, 72 + l('Fax 01 23 45 '));
+    ecrire(p1, 'NIR 1 85 05 78 006 084 91 ; Corse 2 69 05 2A 012 345 37', 700);
+    ecrire(p1, 'IBAN FR76 3000 6000 0112 3456 7890 189', 680);
+    ecrire(p1, 'Vehicule AB-123-CD', 660);
+    // Fin de ligne sur un nombre : sans espace ajoutée entre les lignes, « 2024 » collé à « 06… » masquerait le numéro
+    ecrire(p1, 'Dossier 2024', 640); ecrire(p1, '06 98 76 54 32 (portable)', 620);
+    const p2 = d.addPage([595, 842]);
+    ecrire(p2, 'Ecrire par le lien ci-dessous.', 760);
+    const lien = d.context.register(d.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [72, 700, 300, 720], Border: [0, 0, 0],
+      A: { Type: 'Action', S: 'URI', URI: PDFString.of('mailto:marie.curie@exemple.org') } }));
+    p2.node.set(PDFName.of('Annots'), d.context.obj([lien]));
+    const img = await d.embedPng(Uint8Array.from(atob(Fab.PNG_B64), c => c.charCodeAt(0)));
+    d.addPage([595, 842]).drawImage(img, { x: 72, y: 600, width: 200, height: 100 });
+    const p4 = d.addPage([595, 842]);
+    ecrire(p4, 'Le 01.02.2024, 1 234,56 EUR, page 12, ref. 185057800608492,', 760);
+    ecrire(p4, 'FR76 3000 6000 0112 3456 7890 188, AB-000-CD, IJ-123-KL.', 740);
+    await MPDS.envoyer(new File([await d.save()], 'donnees.pdf'), 'pdf');
+    return { mail: [72 + l('Contact : '), 72 + l('Contact : jean.dupont@exemple.fr')], iban: [72 + l('IBAN '), 72 + l('IBAN FR76 3000 6000 0112 3456 7890 189')] };
+  });
+  await expect(page.locator('.pdf-mini')).toHaveCount(4);
+  await cent(page);
+  return x;
+}
+const PIEGES = 'Le 01.02.2024, 1 234,56 EUR, page 12, ref. 185057800608492,FR76 3000 6000 0112 3456 7890 188, AB-000-CD, IJ-123-KL.';   // deux lignes, relues bout à bout
+
+test('données personnelles : e-mail, téléphones, NIR, IBAN, plaque repérés et noircis ; pièges intacts ; limite annoncée', async ({ page }) => {
+  const x = await ouvrirDonnees(page);
+  await page.getByRole('button', { name: 'Rechercher et caviarder' }).click();
+  await page.getByRole('button', { name: 'Repérer les données personnelles' }).click();
+  await expect(page.locator('#pdf-cav-resultat')).toHaveText('Données personnelles repérées : 2 e-mails, 4 téléphones, 2 NIR, 1 IBAN, 1 plaque, pages 1, 2.'
+    + ' Les noms, adresses et organisations ne sont pas repérés : relisez le document.'
+    + ' Attention, page 3 sans texte (image ou scan) : la recherche n\'y voit rien, caviardez à la main.');
+  await page.getByRole('button', { name: 'Caviarder les 10 données' }).click();
+  // Page 1 affichée : une barre par valeur, le téléphone coupé en deux morceaux soudé en une seule
+  await expect(page.locator('.pdf-calque [data-type="caviar"]')).toHaveCount(9);
+  const { octets } = await exporter(page);
+  const r = await relire(page, octets);
+  expect(r.pages.map(p => p.texte)).toEqual(['', '', '', PIEGES]);
+  expect(r.pages[1].annots).toBe(0);   // le lien mailto a disparu avec la page
+  await expect(page.locator('#pdf-etat')).not.toContainText('reste lisible');
+  // E-mail et IBAN noircis d'un bout à l'autre (ligne de base y = 842 − 760 = 82 et 842 − 680 = 162), « Contact » blanc
+  const px = await pixels(page, octets, 1, [[x.mail[0] + 1, 78], [(x.mail[0] + x.mail[1]) / 2, 78], [x.mail[1] - 1, 78],
+    [x.iban[0] + 1, 158], [x.iban[1] - 1, 158], [80, 78]]);
+  expect(px.slice(0, 5).every(noir)).toBe(true);
+  expect(blanc(px[5])).toBe(true);
+});
+
+test('données personnelles : aucune trouvée, les noms ne sont pas repérés et le document n\'est pas dit « propre »', async ({ page }) => {
+  await ouvrirDossier(page);
+  await page.getByRole('button', { name: 'Rechercher et caviarder' }).click();
+  await page.getByRole('button', { name: 'Repérer les données personnelles' }).click();
+  await expect(page.locator('#pdf-cav-resultat')).toHaveText('Aucune donnée personnelle repérée (e-mail, téléphone, NIR, IBAN, plaque).'
+    + ' Les noms, adresses et organisations ne sont pas repérés : relisez le document.'
+    + ' Attention, page 5 sans texte (image ou scan) : la recherche n\'y voit rien, caviardez à la main.');
+  await expect(page.locator('#pdf-cav-poser')).toBeHidden();
+});
+
+test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchement ; texte hostile traité en moins d\'une seconde', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const voir = t => MPDS.pdfDonneesPerso.trouver(t).map(d => d.type + ':' + t.slice(d.debut, d.fin));
+    const hostiles = ['a'.repeat(50000), 'a@'.repeat(25000), '@a'.repeat(25000), 'a@a.'.repeat(12500), '1 '.repeat(25000),
+      'fr76 '.repeat(10000), 'FR76' + ' 1234'.repeat(12000), '+33 '.repeat(12500), '06 '.repeat(16000), 'AB-'.repeat(16000)];
+    const lent = hostiles.map(h => { const t0 = performance.now(); MPDS.pdfDonneesPerso.trouver(h); return performance.now() - t0; });
+    return {
+      cas: [
+        voir('jean.dupont@exemple.fr, 0612345678, 00 33 6 12 34 56 78, 06.12.34.56.78'),
+        voir('1850578006084 91 | 185057800608492 | 2 69 05 2B 012 345 37 | 2 69 05 2A 012 345 37'),
+        voir('FR7630006000011234567890189 suite ; FR76 3000 6000 0112 3456 7890 189 FR14 2004 1010 0505 0001 3M02 606 FR14 2004'),
+        voir('AB-123-CD AB123CD AB 123 CD ab-123-cd AI-123-CD le 123 de'),
+        voir('01.02.2024 01/02/2024 0612 345 678 9 1 234,56'),
+      ],
+      lent: Math.max(...lent),
+    };
+  });
+  expect(r.cas).toEqual([
+    ['email:jean.dupont@exemple.fr', 'telephone:0612345678', 'telephone:00 33 6 12 34 56 78', 'telephone:06.12.34.56.78'],
+    ['nir:1850578006084 91', 'nir:2 69 05 2A 012 345 37'],
+    ['iban:FR7630006000011234567890189', 'iban:FR76 3000 6000 0112 3456 7890 189', 'iban:FR14 2004 1010 0505 0001 3M02 606'],   // IBAN voisins : le second n'est pas avalé par le premier
+    ['plaque:AB-123-CD', 'plaque:AB123CD', 'plaque:AB 123 CD'],
+    [],
+  ]);
+  expect(r.lent).toBeLessThan(1000);
+});

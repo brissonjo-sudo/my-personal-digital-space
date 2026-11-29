@@ -2,7 +2,8 @@
 // getTextContent) et dans ses annotations (commentaires, valeurs de champs, liens), sans tenir compte de
 // la casse, des accents ni des espaces : un nom coupé entre deux morceaux de texte ou sur deux lignes est
 // trouvé. Zones en points PDF, avec une marge (la largeur de chaque caractère n'est qu'estimée).
-// Contrôle aussi le fichier exporté (verifier). Publie MPDS.pdfRecherche.{ normaliser, chercherPage, verifier }.
+// Repère aussi les données personnelles reconnaissables à leur forme (chercherDonnees, motifs de donnees-perso.js).
+// Contrôle aussi le fichier exporté (verifier). Publie MPDS.pdfRecherche.{ normaliser, chercherPage, chercherDonnees, verifier }.
 (() => {
   'use strict';
   const normaliser = s => String(s).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, '');
@@ -58,28 +59,65 @@
     return r;
   }
 
-  // cible : terme déjà normalisé → { zones, n (occurrences), sansTexte (aucune couche de texte : scan) }
-  async function chercherPage(p, cible) {
+  // Texte d'une page et carte : position dans le texte → [morceau, caractère], ou null pour une espace.
+  // car(c, avant) : forme du caractère dans le texte ('' pour l'ignorer) ; finDeLigne : une espace en fin de ligne.
+  async function lirePage(p, car, finDeLigne) {
     const tc = await p.getTextContent(), items = tc.items.filter(it => typeof it.str === 'string');
     const famille = it => { const f = (tc.styles[it.fontName] || {}).fontFamily; return FAMILLES.test(f) ? f : 'sans-serif'; };
     let texte = '';
-    const carte = [];   // position dans le texte normalisé → [morceau, caractère]
-    items.forEach((it, i) => [...it.str].forEach((c, j) => { for (const n of normaliser(c)) { texte += n; carte.push([i, j]); } }));
-    const zones = [];
-    let n = 0;
-    for (let k = cible ? texte.indexOf(cible) : -1; k >= 0; k = texte.indexOf(cible, k + cible.length)) {
-      n++;
+    const carte = [];
+    items.forEach((it, i) => {
+      [...it.str].forEach((c, j) => { for (const n of car(c, texte)) { texte += n; carte.push(n === ' ' ? null : [i, j]); } });
+      if (finDeLigne && it.hasEOL && texte && !texte.endsWith(' ')) { texte += ' '; carte.push(null); }
+    });
+    // Zones des caractères debut..fin-1 : une barre par morceau de texte, soudées sur une même ligne
+    const zones = (debut, fin) => {
       const parMorceau = new Map();
-      for (let q = k; q < k + cible.length; q++) {
+      for (let q = debut; q < fin; q++) {
+        if (!carte[q]) continue;
         const [i, j] = carte[q], z = parMorceau.get(i);
         parMorceau.set(i, z ? [Math.min(z[0], j), Math.max(z[1], j)] : [j, j]);
       }
-      zones.push(...souder([...parMorceau].map(([i, [j0, j1]]) => zoneTexte(items[i], j0, j1, famille(items[i])))));
+      return souder([...parMorceau].map(([i, [j0, j1]]) => zoneTexte(items[i], j0, j1, famille(items[i]))));
+    };
+    return { texte, zones };
+  }
+
+  // cible : terme déjà normalisé → { zones, n (occurrences), sansTexte (aucune couche de texte : scan) }
+  async function chercherPage(p, cible) {
+    const { texte, zones: plage } = await lirePage(p, normaliser, false), zones = [];
+    let n = 0;
+    for (let k = cible ? texte.indexOf(cible) : -1; k >= 0; k = texte.indexOf(cible, k + cible.length)) {
+      n++;
+      zones.push(...plage(k, k + cible.length));
     }
     for (const a of await p.getAnnotations()) {
       if (cible && a.rect && textesAnnot(a).some(t => normaliser(t).includes(cible))) { n++; zones.push(zoneRect(a.rect)); }
     }
     return { zones, n, sansTexte: !texte };
+  }
+
+  // Sans accents, casse gardée (plaques en capitales), blancs réduits à une espace : « 06 12 34 56 78 » reste
+  // découpé, et deux nombres voisins (fin de ligne comprise) ne se soudent pas en un faux numéro
+  const sansAccent = s => s.normalize('NFKD').replace(/\p{M}/gu, '');
+  const carDonnee = (c, avant) => (/\s/u.test(c) ? (avant && !avant.endsWith(' ') ? ' ' : '') : sansAccent(c));
+
+  // Données personnelles de la page (texte et annotations) → { zones, n, trouvees: [{ type, valeur }], sansTexte }
+  async function chercherDonnees(p) {
+    const { texte, zones: plage } = await lirePage(p, carDonnee, true), zones = [], trouvees = [];
+    for (const d of MPDS.pdfDonneesPerso.trouver(texte)) {
+      zones.push(...plage(d.debut, d.fin));
+      trouvees.push({ type: d.type, valeur: texte.slice(d.debut, d.fin) });
+    }
+    for (const a of await p.getAnnotations()) {
+      if (!a.rect) continue;
+      // url et unsafeUrl répètent souvent la même adresse : chaque texte compté une fois
+      const t = sansAccent([...new Set(textesAnnot(a))].join(' ')).replace(/\s+/gu, ' '), r = MPDS.pdfDonneesPerso.trouver(t);
+      if (!r.length) continue;
+      zones.push(zoneRect(a.rect));
+      for (const d of r) trouvees.push({ type: d.type, valeur: t.slice(d.debut, d.fin) });
+    }
+    return { zones, n: trouvees.length, trouvees, sansTexte: !texte.trim() };
   }
 
   // Fichier exporté relu par PDF.js. pages : [{ trame, sansTexte }] dans l'ordre du fichier.
@@ -104,5 +142,5 @@
   }
 
   const LISIBLE = 'reste lisible en clair';   // repère de l'avis, affiché comme une erreur (actions.js)
-  MPDS.pdfRecherche = { normaliser, chercherPage, verifier, LISIBLE };
+  MPDS.pdfRecherche = { normaliser, chercherPage, chercherDonnees, verifier, LISIBLE };
 })();

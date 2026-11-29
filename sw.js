@@ -48,6 +48,7 @@ const PRECACHE = [
   './modules/pdf/signature.js',
   './modules/pdf/tampons.js',
   './modules/pdf/trame.js',
+  './modules/pdf/donnees-perso.js',
   './modules/pdf/recherche.js',
   './modules/pdf/caviardage.js',
   './modules/pdf/optimisation.js',
