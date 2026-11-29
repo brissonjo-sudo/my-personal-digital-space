@@ -27,7 +27,7 @@
     </div>
     <div class="pdf-entete-actions" id="pdf-barre-doc">
       <button type="button" class="pdf-btn" id="pdf-ouvrir">${i('ouvrir')} Ouvrir un PDF</button>
-      <input type="file" id="pdf-fichier" accept=".pdf,application/pdf" hidden>
+      <input type="file" id="pdf-fichier" accept=".pdf,application/pdf" multiple hidden>
     </div>
   </header>
   <div class="pdf-barre-annot" id="pdf-barre-annot" role="toolbar" aria-label="Annotations"></div>
@@ -44,7 +44,7 @@
     <button type="button" class="pdf-vide" id="pdf-vide">
       ${i('pdf', 40)}
       <span class="pdf-vide-titre">Ouvrir un PDF</span>
-      <span>Cliquez ici ou glissez un fichier PDF sur cette page. Il reste sur votre appareil.</span>
+      <span>Cliquez ici ou glissez un ou plusieurs PDF sur cette page (plusieurs sont réunis en un seul document). Rien ne quitte votre appareil.</span>
     </button>
     <div class="pdf-scene" id="pdf-scene" tabindex="0" aria-label="Page du document"></div>
   </div>

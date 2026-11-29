@@ -274,19 +274,62 @@ test('ouverture : bouton (input file), glisser-déposer, remplacement par un nou
   await expect(page.locator('#pdf-nom')).toHaveText('premier.pdf');
   await expect(page.locator('#pdf-nb')).toHaveText('1 page');
 
-  await page.evaluate(() => {   // dépôt de deux fichiers sur le module : le premier seul est ouvert
+  await page.evaluate(() => {   // dépôt de deux fichiers sur le module : le premier remplace le document, le second s'y ajoute
     const dt = new DataTransfer();
     dt.items.add(Fab.pdf('depose.pdf', [[{ t: 'A', x: 72, y: 700 }], [{ t: 'B', x: 72, y: 700 }]]));
     dt.items.add(Fab.pdf('autre.pdf', [[{ t: 'C', x: 72, y: 700 }]]));
     document.querySelector('.pdf-module').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   });
   await expect(page.locator('#pdf-nom')).toHaveText('depose.pdf');
+  await expect(page.locator('#pdf-nb')).toHaveText('3 pages');
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await expect(page.locator('#pdf-etat')).toContainText('1 page ajoutée depuis « autre.pdf »');
+  await expect(page.locator('#pdf-modif')).toContainText('non enregistrées');   // la fusion n'est pas encore enregistrée
+  expect(await page.evaluate(() => window.__detruits)).toBe(1);   // seul « premier.pdf » est détruit
+
+  // « Ouvrir un PDF » avec deux fichiers : confirmation (fusion non enregistrée), puis même fusion
+  const dialogues = [];
+  page.once('dialog', d => { dialogues.push(d.message()); d.accept(); });
+  await page.locator('#pdf-fichier').setInputFiles([
+    { name: 'un.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) },
+    { name: 'deux.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) }]);
+  await expect(page.locator('#pdf-nom')).toHaveText('un.pdf');
   await expect(page.locator('#pdf-nb')).toHaveText('2 pages');
-  await expect(page.locator('.pdf-mini')).toHaveCount(2);
-  await expect(page.locator('#pdf-etat')).toContainText('Un seul document à la fois');
-  expect(await page.evaluate(() => window.__detruits)).toBe(1);
+  expect(dialogues).toEqual([expect.stringContaining('Ouvrir « un.pdf »')]);
   // le fichier glissé n'est pas parti au convertisseur
   expect(await page.evaluate(() => document.querySelectorAll('.journal-item').length)).toBe(0);
+});
+
+test('dépôt de plusieurs fichiers : le premier lisible s\'ouvre, les illisibles sont nommés ; refus de perdre les modifications : rien ne change', async ({ page }) => {
+  await page.goto('index.html#/pdf');
+  await page.waitForFunction(() => document.getElementById('pdf-fichier'));
+  const deposer = specs => page.evaluate(specs => {
+    const dt = new DataTransfer();
+    for (const [nom, n] of specs) dt.items.add(n ? Fab.pdf(nom, Array.from({ length: n }, (_, i) => [{ t: nom + ' ' + (i + 1), x: 72, y: 700 }])) : new File(['pas un pdf'], nom));
+    document.querySelector('.pdf-module').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, specs);
+  const etat = page.locator('#pdf-etat');
+
+  await deposer([['notes.txt', 0], ['a.pdf', 2], ['b.pdf', 1]]);
+  await expect(page.locator('#pdf-nom')).toHaveText('a.pdf');
+  await expect(page.locator('#pdf-nb')).toHaveText('3 pages');
+  await expect(etat).toContainText('1 page ajoutée depuis « b.pdf ».');
+  await expect(etat).toContainText('« notes.txt » n\'est pas un PDF.');
+  await expect(etat).toHaveAttribute('role', 'alert');
+
+  await deposer([['x.txt', 0], ['y.txt', 0]]);                       // aucun lisible : document gardé, les deux nommés
+  await expect(etat).toContainText('« x.txt » n\'est pas un PDF. « y.txt » n\'est pas un PDF.');
+  await expect(page.locator('#pdf-nom')).toHaveText('a.pdf');
+
+  const dialogues = [];
+  page.once('dialog', d => { dialogues.push(d.message()); d.dismiss(); });   // la fusion n'est pas enregistrée : on refuse de la perdre
+  await deposer([['c.pdf', 1], ['d.pdf', 1]]);
+  await expect.poll(() => dialogues.length).toBe(1);
+  await page.locator('#pdf-ajout').setInputFiles({ name: 'e.pdf', mimeType: 'application/pdf',
+    buffer: Buffer.from(await page.evaluate(async () => [...new Uint8Array(await Fab.pdf('e', [[{ t: 'E', x: 72, y: 700 }]]).arrayBuffer())])) });
+  await expect(etat).toContainText('depuis « e.pdf »');                // passe après tout ajout éventuel de d.pdf
+  await expect(page.locator('#pdf-nom')).toHaveText('a.pdf');
+  await expect(page.locator('#pdf-nb')).toHaveText('4 pages');
 });
 
 test('fichier corrompu, non-PDF, vide : message clair, document ouvert conservé', async ({ page }) => {
