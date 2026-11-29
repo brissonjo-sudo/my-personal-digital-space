@@ -1,9 +1,9 @@
 // Module PDF — données personnelles reconnaissables à leur forme, pour le caviardage : e-mail, téléphone
 // français, NIR et IBAN (clé de contrôle vérifiée : un long numéro de facture n'est pas pris pour un NIR),
-// plaque d'immatriculation (SIV). Les noms, adresses et organisations ne sont PAS repérés : aucune
+// plaque d'immatriculation (SIV). Un numéro en forme de NIR à clé fausse est seulement signalé. Les noms, adresses et organisations ne sont PAS repérés : aucune
 // reconnaissance d'entités dans le navigateur, l'interface le dit.
 // Fonctions pures. Quantificateurs tous bornés et début de motif ancré par un regard arrière : pas de retour
-// arrière explosif sur un texte hostile. Publie MPDS.pdfDonneesPerso.{ TYPES, trouver }.
+// arrière explosif sur un texte hostile. Publie MPDS.pdfDonneesPerso.{ TYPES, trouver, douteux }.
 (() => {
   'use strict';
   const compact = s => s.replace(/ /g, '').toUpperCase();
@@ -72,5 +72,16 @@
     return gardes.sort((a, b) => a.debut - b.debut);
   }
 
-  MPDS.pdfDonneesPerso = { TYPES, trouver };
+  // Forme de NIR, mois plausible, mais clé fausse : vrai NIR mal saisi ou autre numéro, impossible à trancher.
+  // Signalé à l'utilisateur, jamais caviardé d'office → [{ debut, fin }]
+  function douteux(texte) {
+    const re = TYPES.find(t => t.id === 'nir').re, l = [];
+    re.lastIndex = 0;
+    for (let m; (m = re.exec(texte));) {
+      if (!nir(m[0]) && /^(0[1-9]|1[0-2]|[2-9]\d)$/.test(compact(m[0]).slice(3, 5))) l.push({ debut: m.index, fin: m.index + m[0].length });
+    }
+    return l;
+  }
+
+  MPDS.pdfDonneesPerso = { TYPES, trouver, douteux };
 })();

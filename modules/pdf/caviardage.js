@@ -49,7 +49,7 @@
       const mon = ++jeton;
       trouve = null; poser.hidden = true;
       resultat.textContent = 'Recherche en cours…';
-      const b = { poses: [], avec: [], sans: [], n: 0, trouvees: [] };
+      const b = { poses: [], avec: [], sans: [], n: 0, trouvees: [], douteux: 0, pagesDouteux: [] };
       try {
         for (const [k, entree] of modele.liste.slice().entries()) {
           const r = await analyser(await entree.source.doc.getPage(entree.index + 1));
@@ -57,6 +57,7 @@
           if (r.sansTexte) b.sans.push(k + 1);
           if (r.n) { b.n += r.n; b.avec.push(k + 1); for (const z of r.zones) b.poses.push([entree, { type: 'caviar', ...z }]); }
           b.trouvees.push(...(r.trouvees || []));
+          if (r.douteux) { b.douteux += r.douteux; b.pagesDouteux.push(k + 1); }
         }
       } catch (err) {
         if (mon === jeton) resultat.textContent = 'Recherche impossible (' + err.message + ').';
@@ -86,6 +87,8 @@
       if (!b) return;
       resultat.textContent = (b.n ? 'Données personnelles repérées : ' + decompte(b.trouvees) + ', ' + pages(b.avec) + '.'
         : 'Aucune donnée personnelle repérée (e-mail, téléphone, NIR, IBAN, plaque).')
+        + (b.douteux ? ' À vérifier : ' + b.douteux + (b.douteux > 1 ? ' numéros' : ' numéro') + ' en forme de NIR à clé invalide, '
+          + pages(b.pagesDouteux) + (b.douteux > 1 ? ', non caviardés.' : ', non caviardé.') : '')
         + ' Les noms, adresses et organisations ne sont pas repérés : relisez le document.' + scans(b.sans);
       proposer(b.n, [...new Set(b.trouvees.map(d => d.valeur))], b.poses, 'la donnée', 'données');
     }
