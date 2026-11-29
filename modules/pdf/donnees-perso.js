@@ -31,10 +31,17 @@
     return 0;
   }
 
+  // E-mail collé au mot suivant (deux morceaux de texte sans espace, vu sur des PDF réels : « …@site.frContact ») :
+  // le domaine de premier niveau s'arrête à la majuscule qui suit une minuscule
+  function email(m) {
+    const k = m.lastIndexOf('.'), c = m.slice(k + 1).search(/(?<=[a-z])[A-Z]/);
+    return c >= 2 ? k + 1 + c : m.length;
+  }
+
   // Lettres de plaque SIV : ni I, ni O, ni U ; bloc 000 jamais attribué
   const L = '[A-HJ-NP-TV-Z]{2}';
   const TYPES = [
-    { id: 'email', un: 'e-mail', plusieurs: 'e-mails',
+    { id: 'email', un: 'e-mail', plusieurs: 'e-mails', valider: email,
       re: /(?<![a-z0-9._%+-])[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62}){0,8}\.[a-z]{2,24}(?![a-z0-9-])/gi },
     { id: 'telephone', un: 'téléphone', plusieurs: 'téléphones',
       // même séparateur partout : « 01.02.2024 01 » n'est pas un numéro

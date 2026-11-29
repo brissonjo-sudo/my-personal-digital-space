@@ -372,7 +372,7 @@ test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchemen
     const lent = hostiles.map(h => { const t0 = performance.now(); MPDS.pdfDonneesPerso.trouver(h); return performance.now() - t0; });
     return {
       cas: [
-        voir('jean.dupont@exemple.fr, 0612345678, 00 33 6 12 34 56 78, 06.12.34.56.78'),
+        voir('jean.dupont@exemple.fr, 0612345678, 00 33 6 12 34 56 78, 06.12.34.56.78 accueil@ville.frContact JEAN@VILLE.FR'),
         voir('1850578006084 91 | 185057800608492 | 2 69 05 2B 012 345 37 | 2 69 05 2A 012 345 37'),
         voir('FR7630006000011234567890189 suite ; FR76 3000 6000 0112 3456 7890 189 FR14 2004 1010 0505 0001 3M02 606 FR14 2004'),
         voir('AB-123-CD AB123CD AB 123 CD ab-123-cd AI-123-CD le 123 de'),
@@ -382,7 +382,8 @@ test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchemen
     };
   });
   expect(r.cas).toEqual([
-    ['email:jean.dupont@exemple.fr', 'telephone:0612345678', 'telephone:00 33 6 12 34 56 78', 'telephone:06.12.34.56.78'],
+    ['email:jean.dupont@exemple.fr', 'telephone:0612345678', 'telephone:00 33 6 12 34 56 78', 'telephone:06.12.34.56.78',
+      'email:accueil@ville.fr', 'email:JEAN@VILLE.FR'],   // collé au mot suivant (vu sur des PDF réels) ; tout en capitales
     ['nir:1850578006084 91', 'nir:2 69 05 2A 012 345 37'],
     ['iban:FR7630006000011234567890189', 'iban:FR76 3000 6000 0112 3456 7890 189', 'iban:FR14 2004 1010 0505 0001 3M02 606'],   // IBAN voisins : le second n'est pas avalé par le premier
     ['plaque:AB-123-CD', 'plaque:AB123CD', 'plaque:AB 123 CD'],
