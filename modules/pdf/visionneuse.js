@@ -127,30 +127,12 @@
     courante = null;
   }
 
-  // ---- Ouverture ----
-  const erreurPdfjs = err => {
-    const n = err && err.name;
-    if (n === 'PasswordException') return 'Ce PDF est protégé par mot de passe : non pris en charge pour l\'instant.';
-    if (n === 'InvalidPDFException' || n === 'FormatError') return 'Ce PDF est corrompu ou illisible.';
-    return 'Impossible d\'ouvrir ce PDF (' + ((err && err.message) || err) + ').';
-  };
-  const refus = (code, texte) => Object.assign(new Error(texte), { name: code });
+  // ---- Ouverture (lecture et contrôle du fichier : depot.js) ----
+  const { lire, raison } = MPDS.pdfDepot;
+  const messageErreur = err => message(raison(err), true);
 
-  // Lit un fichier : vérifie qu'il s'agit d'un PDF, l'ouvre avec PDF.js (copie des octets : PDF.js
-  // peut céder son tampon à son worker) et renvoie une source du modèle de pages.
-  async function lire(fichier) {
-    const ab = await fichier.arrayBuffer();
-    if (!ab.byteLength) throw refus('Refus', '« ' + fichier.name + ' » est vide.');
-    if (!new TextDecoder('latin1').decode(ab.slice(0, 1024)).includes('%PDF-')) {
-      throw refus('Refus', '« ' + fichier.name + ' » n\'est pas un PDF.');
-    }
-    const tache = await MPDS.pdfjs.ouvrir(ab.slice(0));
-    try { return { nom: fichier.name, doc: await tache.promise, octets: ab }; }
-    catch (err) { tache.destroy().catch(() => {}); throw err; }   // sinon le worker PDF.js de la tâche reste en vie
-  }
-  const messageErreur = err => message(err.name === 'Refus' ? err.message : erreurPdfjs(err), true);
-
-  async function ouvrir(fichier) {
+  // erreurs (plusieurs fichiers) : un fichier illisible y est nommé, sans message, et ouvrir renvoie null
+  async function ouvrir(fichier, erreurs) {
     if (!fichier || typeof fichier.arrayBuffer !== 'function') return false;
     const mon = ++jetonOuverture;
     etat(modele.liste.length ? 'pret' : 'chargement');
@@ -160,6 +142,7 @@
     catch (err) {
       if (mon !== jetonOuverture) return;
       etat(modele.liste.length ? 'pret' : 'vide');      // le document déjà ouvert reste affiché
+      if (erreurs) { erreurs.push(raison(err, fichier)); return null; }
       messageErreur(err);
       return false;
     }
@@ -182,22 +165,31 @@
     return true;
   }
 
-  // Plusieurs fichiers choisis ou déposés : le premier s'ouvre (remplace le document), les suivants sont ajoutés
-  async function ouvrirTous([premier, ...reste]) {
-    if (await ouvrir(premier) && reste.length) await ajouter(reste);
+  // Plusieurs fichiers choisis ou déposés : le premier lisible s'ouvre (remplace le document), les suivants y sont
+  // ajoutés ; les illisibles sont nommés. Ouverture refusée (modifications à garder) ou supplantée : rien de plus.
+  async function ouvrirTous(fichiers) {
+    const erreurs = [];
+    for (let i = 0; i < fichiers.length; i++) {
+      const ouverture = ouvrir(fichiers[i], erreurs), mon = jetonOuverture;   // jeton de cette ouverture, pris avant tout await
+      const ok = await ouverture;
+      if (ok === null) continue;
+      if (ok) await ajouter(fichiers.slice(i + 1), erreurs, mon);
+      return;
+    }
+    message(erreurs.join(' '), true);   // aucun fichier lisible
   }
 
   // Fusion : les pages d'autres PDF sont ajoutées à la fin, fichier après fichier dans l'ordre donné.
   // File d'attente : deux ajouts rapprochés ne se mélangent pas ; le document visé est celui du moment du choix
   // (un autre ouvert pendant l'attente ne reçoit rien). Un fichier refusé est nommé, les autres sont ajoutés.
   let ajouts = Promise.resolve();
-  const ajouter = fichiers => {
-    const mon = jetonOuverture, liste = [...(fichiers || [])];
-    return (ajouts = ajouts.then(() => ajouterTous(liste, mon)).catch(messageErreur));
+  const ajouter = (fichiers, erreurs = [], mon = jetonOuverture) => {
+    const liste = [...(fichiers || [])];
+    return (ajouts = ajouts.then(() => ajouterTous(liste, mon, erreurs)).catch(messageErreur));
   };
-  async function ajouterTous(fichiers, mon) {
-    if (!fichiers.length || !modele.liste.length || mon !== jetonOuverture) return;
-    const erreurs = [], noms = [];
+  async function ajouterTous(fichiers, mon, erreurs) {
+    if (!modele.liste.length || mon !== jetonOuverture) return;
+    const noms = [];
     let pages = 0;
     for (const f of fichiers) {
       message('Ajout de « ' + f.name + ' »…');
@@ -209,7 +201,7 @@
         rafraichir();
       } catch (err) {
         if (mon !== jetonOuverture) return;
-        erreurs.push(err.name === 'Refus' ? err.message : '« ' + f.name + ' » : ' + erreurPdfjs(err));
+        erreurs.push(raison(err, f));
       }
     }
     const bilan = noms.length ? [pages + (pages === 1 ? ' page ajoutée' : ' pages ajoutées') + ' depuis '
