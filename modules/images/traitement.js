@@ -1,7 +1,7 @@
 // Module Images — traitement d'une image, entièrement dans le navigateur (Canvas natif, aucune bibliothèque) :
 // retrait des métadonnées sans perte (metadonnees.js), ou redimensionnement / compression / conversion
 // par réencodage (qui retire aussi toutes les métadonnées). Lot téléchargé en .zip (JSZip, déjà chargé).
-// Publie MPDS.imgTraitement.{ dimensions, traiter, zip, telecharger, nomSortie, FORMATS }.
+// Publie MPDS.imgTraitement.{ dimensions, traiter, image, encoder, zip, telecharger, nomSortie, FORMATS }.
 (() => {
   'use strict';
   const MAX_OCTETS = 100 * 1024 * 1024, MAX_PIXELS = 100e6;
@@ -55,6 +55,12 @@
     const ok = bmp && bmp.width === w && bmp.height === h;
     if (bmp) bmp.close();
     if (!ok) throw echec('Le fichier produit est illisible : image non modifiée.');
+  }
+
+  // Image décodée, prête à dessiner (création de PDF, vers-pdf.js) : mêmes plafonds que le traitement
+  async function image(fichier) {
+    if (fichier.size > MAX_OCTETS) throw echec('Fichier trop lourd (plus de 100 Mo).');
+    return decoder(fichier);
   }
 
   // reglages : { mode: 'meta' | 'reencoder', taille, format: 'origine' | 'jpeg' | 'png' | 'webp', qualite (0-1) }
@@ -129,5 +135,5 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
-  MPDS.imgTraitement = { dimensions, traiter, zip, telecharger, nomSortie, FORMATS };
+  MPDS.imgTraitement = { dimensions, traiter, image, encoder, zip, telecharger, nomSortie, FORMATS };
 })();

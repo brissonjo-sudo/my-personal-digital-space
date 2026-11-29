@@ -62,6 +62,7 @@ const PRECACHE = [
   './modules/images/images.css',
   './modules/images/metadonnees.js',
   './modules/images/traitement.js',
+  './modules/images/vers-pdf.js',
   './modules/images/images.js',
   './modules/texte/texte.css',
   './modules/texte/outils.js',
