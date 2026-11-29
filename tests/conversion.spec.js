@@ -71,6 +71,21 @@ test('DOCX : titres et paragraphes', async ({ page }) => {
   expect(r.resultats[0].md).toContain('Premier paragraphe.');
 });
 
+test('DOCX : lien sans adresse (relation sans Target) : texte gardé, autres liens intacts, pas d\'erreur', async ({ page }) => {
+  const r = await convertir(page, async () => {
+    const lien = (rId, t) => `<w:hyperlink r:id="${rId}"><w:r><w:t>${t}</w:t></w:r></w:hyperlink>`;
+    return [await Fab.docx('liens.docx',
+      `<w:p><w:r><w:t xml:space="preserve">Voir </w:t></w:r>${lien('rIdVide', 'le site')}<w:r><w:t xml:space="preserve"> et </w:t></w:r>${lien('rIdBon', 'la mairie')}<w:r><w:t>.</w:t></w:r></w:p>`
+      + `<w:p><w:hyperlink r:id="rIdVide2"><w:r><w:t xml:space="preserve">imbriqué </w:t></w:r>${lien('rIdVide', 'interne')}</w:hyperlink></w:p>`
+      + `<w:p><w:hyperlink w:anchor="haut"><w:r><w:t>ancre</w:t></w:r></w:hyperlink></w:p>`,
+      {}, { rIdVide: null, rIdVide2: null, rIdBon: 'https://exemple.fr/' })];
+  });
+  expect(r.journal[0].statut).toBe('ok');
+  expect(r.resultats[0].md).toContain('Voir le site et [la mairie](https://exemple.fr/).');
+  expect(r.resultats[0].md).toContain('imbriqué interne');
+  expect(r.resultats[0].md).toContain('[ancre](#haut)');
+});
+
 test.describe('PDF', () => {
   test('texte extrait page par page', async ({ page }) => {
     const r = await convertir(page, () => [Fab.pdf('arrete.pdf', [
