@@ -30,7 +30,7 @@
     <h1>Images</h1>
     <p class="img-intro">Redimensionner, compresser, convertir et retirer les métadonnées (position GPS, appareil, dates). Les images restent sur votre appareil.</p>
   </header>
-  <button type="button" class="img-depot" id="img-depot">${i('images', 36)}<span class="img-depot-titre">Ajouter des images</span><span>Cliquez ici ou glissez des images : JPEG, PNG, WebP, GIF, BMP, AVIF.</span></button>
+  <button type="button" class="img-depot" id="img-depot">${i('images', 36)}<span class="img-depot-titre">Ajouter des images</span><span>Cliquez ici ou glissez des images : JPEG, PNG, WebP, GIF, BMP, AVIF, HEIC (iPhone).</span></button>
   <input type="file" id="img-fichier" accept="image/*,.heic,.heif" multiple hidden>
   <form class="img-reglages" id="img-reglages" hidden>
     <fieldset class="img-modes">
@@ -93,7 +93,10 @@
       e.dims = vignette.naturalWidth + ' × ' + vignette.naturalHeight + ' px';
       meta.textContent = poids(f.size) + ' · ' + e.dims;
     }, { once: true });
-    vignette.addEventListener('error', () => vignette.classList.add('img-sans-apercu'), { once: true });
+    vignette.addEventListener('error', () => {   // HEIC hors Safari : pas d'aperçu, mais lisible au traitement
+      vignette.classList.add('img-sans-apercu');
+      if (/\.hei[cf]$/i.test(f.name) && !e.dims) meta.textContent = poids(f.size) + ' · HEIC : aperçu indisponible, lu au traitement';
+    }, { once: true });
     const meta = el('span', { className: 'img-meta', textContent: poids(f.size) + (e.dims ? ' · ' + e.dims : '') });
     const infos = el('div', { className: 'img-infos' }, el('span', { className: 'img-nom', textContent: f.name }), meta);
     const actions = el('div', { className: 'img-item-actions' });

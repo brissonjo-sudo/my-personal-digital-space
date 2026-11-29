@@ -1,4 +1,4 @@
-// Module Images — traitement d'une image, entièrement dans le navigateur (Canvas natif, aucune bibliothèque) :
+// Module Images — traitement d'une image, entièrement dans le navigateur (Canvas natif ; libheif pour le HEIC, heic.js) :
 // retrait des métadonnées sans perte (metadonnees.js), ou redimensionnement / compression / conversion
 // par réencodage (qui retire aussi toutes les métadonnées). Lot téléchargé en .zip (JSZip, déjà chargé).
 // Publie MPDS.imgTraitement.{ dimensions, traiter, image, encoder, zip, telecharger, nomSortie, FORMATS }.
@@ -19,11 +19,15 @@
     return { w: Math.max(1, Math.round(w * f)), h: Math.max(1, Math.round(h * f)) };
   }
 
-  // Décodage natif, orientation EXIF appliquée : l'image réencodée est droite sans son EXIF
-  async function decoder(source) {
+  // Décodage natif, orientation EXIF appliquée : l'image réencodée est droite sans son EXIF.
+  // HEIC : décodeur du navigateur s'il en a un, sinon libheif (heic.js), rotation du fichier appliquée.
+  async function decoder(source, fmt) {
     let bmp;
-    try { bmp = await createImageBitmap(source, { imageOrientation: 'from-image' }); }
-    catch { throw echec('Image illisible par ce navigateur (fichier abîmé ou format non pris en charge).'); }
+    try { bmp = fmt === 'heic' ? await MPDS.imgHeic.bitmap(source, MAX_PIXELS) : await createImageBitmap(source, { imageOrientation: 'from-image' }); }
+    catch (err) {
+      if (err.name === 'Image') throw err;   // message précis de heic.js (composant inaccessible, trop grande…)
+      throw echec('Image illisible par ce navigateur (fichier abîmé ou format non pris en charge).');
+    }
     if (bmp.width * bmp.height > MAX_PIXELS) {
       bmp.close();
       throw echec('Image trop grande (plus de 100 mégapixels) : le navigateur ne peut pas la traiter sans risque.');
@@ -58,9 +62,9 @@
   }
 
   // Image décodée, prête à dessiner (création de PDF, vers-pdf.js) : mêmes plafonds que le traitement
-  async function image(fichier) {
+  async function image(fichier, fmt) {
     if (fichier.size > MAX_OCTETS) throw echec('Fichier trop lourd (plus de 100 Mo).');
-    return decoder(fichier);
+    return decoder(fichier, fmt);
   }
 
   // reglages : { mode: 'meta' | 'reencoder', taille, format: 'origine' | 'jpeg' | 'png' | 'webp', qualite (0-1) }
@@ -69,11 +73,10 @@
     if (fichier.size > MAX_OCTETS) throw echec('Fichier trop lourd (plus de 100 Mo).');
     const octets = new Uint8Array(await fichier.arrayBuffer());
     const fmt = MPDS.imgMeta.format(octets);
-    if (fmt === 'heic') {
-      throw echec('Format HEIC (iPhone) : les navigateurs ne savent pas le lire. Sur l\'iPhone, choisissez Réglages > Appareil photo > Formats > « Le plus compatible », ou partagez la photo en JPEG.');
-    }
-    if (!fmt) throw echec('Ce fichier n\'est pas une image reconnue (JPEG, PNG, WebP, GIF, BMP, AVIF).');
-    const bmp = await decoder(fichier);
+    if (!fmt) throw echec('Ce fichier n\'est pas une image reconnue (JPEG, PNG, WebP, GIF, BMP, AVIF, HEIC).');
+    const bmp = await decoder(fichier, fmt);
+    // Format que le navigateur ne sait pas écrire : une photo HEIC sort en JPEG (en PNG, 5 à 15 fois plus lourde)
+    const repli = fmt === 'heic' ? 'image/jpeg' : 'image/png';
     try {
       const avis = [];
       // Retrait sans perte (JPEG, PNG), relu avant d'être proposé ; null pour les autres formats
@@ -88,12 +91,12 @@
       if (reglages.mode === 'meta') {
         const n = await sansPerte();
         if (n) return { blob: n.blob, nom: nomSortie(fichier.name, 'sans métadonnées', EXT[n.blob.type]), w: bmp.width, h: bmp.height, retires: n.retires, avis: n.avis };
-        avis.push('Retrait sans perte impossible pour ce format : image réencodée en PNG, sans aucune métadonnée.');
+        avis.push(fmt === 'heic' ? 'HEIC : retrait sans perte impossible, photo réencodée en JPEG (qualité 92), sans aucune métadonnée.'
+          : 'Retrait sans perte impossible pour ce format : image réencodée en PNG, sans aucune métadonnée.');
       }
-      const type = reglages.mode === 'meta' ? 'image/png'
-        : FORMATS[reglages.format] || FORMATS[fmt] || 'image/png';
+      const type = reglages.mode === 'meta' ? repli : FORMATS[reglages.format] || FORMATS[fmt] || repli;
       const { w, h } = reglages.mode === 'meta' ? { w: bmp.width, h: bmp.height } : dimensions(bmp.width, bmp.height, reglages.taille);
-      let blob = await encoder(bmp, w, h, type, reglages.qualite);
+      let blob = await encoder(bmp, w, h, type, reglages.mode === 'meta' ? 0.92 : reglages.qualite);
       let suffixe = reglages.mode === 'meta' ? 'sans métadonnées' : 'optimisée', retires = ['toutes les métadonnées (réencodage)'];
       // Même taille, même format, et pourtant plus lourd que l'original nettoyé (comparé SANS ses métadonnées :
       // une vidéo cachée gonflerait l'original) : l'original sans ses métadonnées vaut mieux
