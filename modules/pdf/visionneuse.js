@@ -140,7 +140,7 @@
   // peut céder son tampon à son worker) et renvoie une source du modèle de pages.
   async function lire(fichier) {
     const ab = await fichier.arrayBuffer();
-    if (!ab.byteLength) throw refus('Refus', 'Ce fichier est vide.');
+    if (!ab.byteLength) throw refus('Refus', '« ' + fichier.name + ' » est vide.');
     if (!new TextDecoder('latin1').decode(ab.slice(0, 1024)).includes('%PDF-')) {
       throw refus('Refus', '« ' + fichier.name + ' » n\'est pas un PDF.');
     }
@@ -182,19 +182,39 @@
     return true;
   }
 
-  // Fusion : les pages d'un autre PDF sont ajoutées à la fin
-  async function ajouter(fichier) {
-    if (!fichier || !modele.liste.length) return;
-    const mon = jetonOuverture;
-    message('Ajout de « ' + fichier.name + ' »…');
-    try {
-      const source = await lire(fichier);
-      if (mon !== jetonOuverture) { source.doc.destroy().catch(() => {}); return; }   // autre document ouvert entre-temps
-      modele.ajouter(source); formulaire.detecter(source);
-      const n = source.doc.numPages;
-      message(n + (n === 1 ? ' page ajoutée' : ' pages ajoutées') + ' depuis « ' + fichier.name + ' ».');
-      rafraichir();
-    } catch (err) { messageErreur(err); }
+  // Plusieurs fichiers choisis ou déposés : le premier s'ouvre (remplace le document), les suivants sont ajoutés
+  async function ouvrirTous([premier, ...reste]) {
+    if (await ouvrir(premier) && reste.length) await ajouter(reste);
+  }
+
+  // Fusion : les pages d'autres PDF sont ajoutées à la fin, fichier après fichier dans l'ordre donné.
+  // File d'attente : deux ajouts rapprochés ne se mélangent pas ; le document visé est celui du moment du choix
+  // (un autre ouvert pendant l'attente ne reçoit rien). Un fichier refusé est nommé, les autres sont ajoutés.
+  let ajouts = Promise.resolve();
+  const ajouter = fichiers => {
+    const mon = jetonOuverture, liste = [...(fichiers || [])];
+    return (ajouts = ajouts.then(() => ajouterTous(liste, mon)).catch(messageErreur));
+  };
+  async function ajouterTous(fichiers, mon) {
+    if (!fichiers.length || !modele.liste.length || mon !== jetonOuverture) return;
+    const erreurs = [], noms = [];
+    let pages = 0;
+    for (const f of fichiers) {
+      message('Ajout de « ' + f.name + ' »…');
+      try {
+        const source = await lire(f);
+        if (mon !== jetonOuverture) { source.doc.destroy().catch(() => {}); return; }   // autre document ouvert entre-temps
+        modele.ajouter(source); formulaire.detecter(source);
+        pages += source.doc.numPages; noms.push(f.name);
+        rafraichir();
+      } catch (err) {
+        if (mon !== jetonOuverture) return;
+        erreurs.push(err.name === 'Refus' ? err.message : '« ' + f.name + ' » : ' + erreurPdfjs(err));
+      }
+    }
+    const bilan = noms.length ? [pages + (pages === 1 ? ' page ajoutée' : ' pages ajoutées') + ' depuis '
+      + (noms.length === 1 ? '« ' + noms[0] + ' »' : noms.length + ' fichiers') + '.'] : [];
+    message([...bilan, ...erreurs].join(' '), erreurs.length > 0);
   }
 
   // ---- Clavier : seulement si le module est affiché et hors champ de saisie ----
@@ -241,7 +261,7 @@
     const choisir = () => q.fichier.click();
     q.ouvrir.addEventListener('click', choisir);
     q.vide.addEventListener('click', choisir);
-    q.fichier.addEventListener('change', () => { const f = q.fichier.files[0]; q.fichier.value = ''; ouvrir(f); });
+    q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; ouvrirTous(f); });
     q.prec.addEventListener('click', () => allerA(page - 1));
     q.suiv.addEventListener('click', () => allerA(page + 1));
     q.num.addEventListener('change', () => allerA(q.num.value));
@@ -250,20 +270,7 @@
     q.largeur.addEventListener('click', () => { ajuste = true; afficher(); });
     MPDS.pdfMolette.brancher(q.scene, { zoomer: changerZoom, page: () => page, total: () => modele.liste.length, aller: allerA });
 
-    // Glisser-déposer sur tout le module (compteur : pas de clignotement sur les enfants)
-    let survols = 0;
-    const fichiersGlisses = e => e.dataTransfer.types.includes('Files');   // pas les miniatures qu'on réordonne
-    module.addEventListener('dragenter', e => { if (!fichiersGlisses(e)) return; e.preventDefault(); survols++; module.classList.add('pdf-survol'); });
-    module.addEventListener('dragleave', e => { if (fichiersGlisses(e) && --survols <= 0) { survols = 0; module.classList.remove('pdf-survol'); } });
-    module.addEventListener('dragover', e => e.preventDefault());
-    module.addEventListener('drop', e => {
-      e.preventDefault(); survols = 0; module.classList.remove('pdf-survol');
-      const fichiers = e.dataTransfer.files;
-      if (!fichiers.length) return;
-      ouvrir(fichiers[0]).then(ok => {
-        if (ok && fichiers.length > 1) message('Un seul document à la fois : seul « ' + fichiers[0].name + ' » est ouvert.');
-      });
-    });
+    MPDS.pdfDepot.brancher(module, ouvrirTous);
 
     document.addEventListener('keydown', surTouche);
     window.addEventListener('beforeunload', avantDepart);

@@ -274,17 +274,28 @@ test('ouverture : bouton (input file), glisser-déposer, remplacement par un nou
   await expect(page.locator('#pdf-nom')).toHaveText('premier.pdf');
   await expect(page.locator('#pdf-nb')).toHaveText('1 page');
 
-  await page.evaluate(() => {   // dépôt de deux fichiers sur le module : le premier seul est ouvert
+  await page.evaluate(() => {   // dépôt de deux fichiers sur le module : le premier remplace le document, le second s'y ajoute
     const dt = new DataTransfer();
     dt.items.add(Fab.pdf('depose.pdf', [[{ t: 'A', x: 72, y: 700 }], [{ t: 'B', x: 72, y: 700 }]]));
     dt.items.add(Fab.pdf('autre.pdf', [[{ t: 'C', x: 72, y: 700 }]]));
     document.querySelector('.pdf-module').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   });
   await expect(page.locator('#pdf-nom')).toHaveText('depose.pdf');
+  await expect(page.locator('#pdf-nb')).toHaveText('3 pages');
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await expect(page.locator('#pdf-etat')).toContainText('1 page ajoutée depuis « autre.pdf »');
+  await expect(page.locator('#pdf-modif')).toContainText('non enregistrées');   // la fusion n'est pas encore enregistrée
+  expect(await page.evaluate(() => window.__detruits)).toBe(1);   // seul « premier.pdf » est détruit
+
+  // « Ouvrir un PDF » avec deux fichiers : confirmation (fusion non enregistrée), puis même fusion
+  const dialogues = [];
+  page.once('dialog', d => { dialogues.push(d.message()); d.accept(); });
+  await page.locator('#pdf-fichier').setInputFiles([
+    { name: 'un.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) },
+    { name: 'deux.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) }]);
+  await expect(page.locator('#pdf-nom')).toHaveText('un.pdf');
   await expect(page.locator('#pdf-nb')).toHaveText('2 pages');
-  await expect(page.locator('.pdf-mini')).toHaveCount(2);
-  await expect(page.locator('#pdf-etat')).toContainText('Un seul document à la fois');
-  expect(await page.evaluate(() => window.__detruits)).toBe(1);
+  expect(dialogues).toEqual([expect.stringContaining('Ouvrir « un.pdf »')]);
   // le fichier glissé n'est pas parti au convertisseur
   expect(await page.evaluate(() => document.querySelectorAll('.journal-item').length)).toBe(0);
 });

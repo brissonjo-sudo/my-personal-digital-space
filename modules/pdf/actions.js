@@ -1,7 +1,7 @@
 // Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, ajouter un PDF,
 // extraire la sélection, enregistrer. Dépend de pages.js (modèle) et export.js. Publie
 // MPDS.pdfActions.creer(ctx).
-//   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur), ajouter(fichier) }
+//   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur), ajouter(fichiers) }
 (() => {
   'use strict';
   // [clé, libellé (= nom accessible), icône, zone : 'pages' (panneau, icône seule) ou 'doc' (en-tête, avec libellé), classe]
@@ -28,7 +28,7 @@
       b[cle] = el; (zone === 'pages' ? barre : barreDoc).append(el);
     }
     const fichier = document.createElement('input');
-    fichier.type = 'file'; fichier.id = 'pdf-ajout'; fichier.accept = '.pdf,application/pdf'; fichier.hidden = true;
+    fichier.type = 'file'; fichier.id = 'pdf-ajout'; fichier.accept = '.pdf,application/pdf'; fichier.multiple = true; fichier.hidden = true;
     barre.append(fichier);
 
     function maj() {
@@ -58,7 +58,7 @@
     // Compresser : panneau sous l'en-tête (compression.js)
     const compression = MPDS.pdfCompression.creer({ modele, apres: barreDoc.closest('.pdf-entete'), nom: ctx.nom, message: ctx.message });
     b.compresser.addEventListener('click', () => compression.basculer());
-    fichier.addEventListener('change', () => { const f = fichier.files[0]; fichier.value = ''; ctx.ajouter(f); });
+    fichier.addEventListener('change', () => { const f = [...fichier.files]; fichier.value = ''; ctx.ajouter(f); });
 
     // Construit le PDF des pages données et le livre (téléchargement par défaut) ; erreurs
     // (bibliothèque, export) affichées

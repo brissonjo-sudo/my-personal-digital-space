@@ -144,6 +144,62 @@ test('fusionner : « Ajouter un PDF » ajoute les pages à la fin', async ({ pag
   await expect(page.locator('.pdf-mini')).toHaveCount(5);
 });
 
+test('fusionner plusieurs PDF d\'un coup : ordre du choix gardé, un fichier refusé nommé sans bloquer les autres', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 1, 'Alpha');
+  const pdf = (nom, prefixe, n) => page.evaluate(({ nom, prefixe, n }) => Fab.pdf(nom, Array.from({ length: n }, (_, i) =>
+    [{ t: prefixe + ' ' + (i + 1), x: 72, y: 700, taille: 48 }])).arrayBuffer().then(ab => [...new Uint8Array(ab)]), { nom, prefixe, n });
+  const fichier = async (nom, prefixe, n) => ({ name: nom, mimeType: 'application/pdf', buffer: Buffer.from(await pdf(nom, prefixe, n)) });
+  // c.pdf (1 page) est le plus court à lire : un traitement en parallèle le placerait avant b.pdf
+  await page.locator('#pdf-ajout').setInputFiles([await fichier('b.pdf', 'Beta', 3),
+    { name: 'faux.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pas un pdf') },
+    { name: 'casse.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nrien') },
+    await fichier('c.pdf', 'Gamma', 1)]);
+  const etat = page.locator('#pdf-etat');
+  await expect(etat).toContainText('4 pages ajoutées depuis 2 fichiers.');
+  await expect(etat).toContainText('« faux.pdf » n\'est pas un PDF.');
+  await expect(etat).toContainText('« casse.pdf » : Ce PDF est corrompu ou illisible.');
+  await expect(etat).toHaveAttribute('role', 'alert');
+  await expect(page.locator('.pdf-mini')).toHaveCount(5);
+  await expect(page.locator('#pdf-nom')).toHaveText('a.pdf');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Alpha 1', 'Beta 1', 'Beta 2', 'Beta 3', 'Gamma 1']);
+
+  // deux ajouts rapprochés (le second lancé avant la fin du premier) : pas de mélange
+  await page.evaluate(() => {
+    const champ = document.getElementById('pdf-ajout');
+    const choisir = fichiers => { const dt = new DataTransfer(); fichiers.forEach(f => dt.items.add(f)); champ.files = dt.files; champ.dispatchEvent(new Event('change')); };
+    choisir([Fab.pdf('d.pdf', Array.from({ length: 4 }, (_, i) => [{ t: 'Delta ' + (i + 1), x: 72, y: 700, taille: 48 }]))]);
+    choisir([Fab.pdf('e.pdf', [[{ t: 'Epsilon 1', x: 72, y: 700, taille: 48 }]])]);
+  });
+  await expect(page.locator('.pdf-mini')).toHaveCount(10);
+  await expect(etat).toContainText('1 page ajoutée depuis « e.pdf »');
+  expect(textes(await exporter(page, 'Enregistrer le PDF')).slice(5)).toEqual(['Delta 1', 'Delta 2', 'Delta 3', 'Delta 4', 'Epsilon 1']);
+});
+
+test('ajout en attente quand un autre document est ouvert : rien n\'arrive dans le nouveau', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 1, 'Alpha');
+  await page.evaluate(() => {
+    // « lent.pdf » ne se lit qu'au signal : l'ajout suivant reste en file pendant l'ouverture d'un autre document
+    const lireOctets = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      return this.name === 'lent.pdf' ? new Promise(r => { window.__lacher = () => r(lireOctets.call(this)); }) : lireOctets.call(this);
+    };
+    window.__choisir = fichiers => {
+      const champ = document.getElementById('pdf-ajout'), dt = new DataTransfer();
+      fichiers.forEach(f => dt.items.add(f)); champ.files = dt.files; champ.dispatchEvent(new Event('change'));
+    };
+    __choisir([Fab.pdf('lent.pdf', [[{ t: 'Lent', x: 72, y: 700 }]])]);
+    __choisir([Fab.pdf('attente.pdf', [[{ t: 'Attente', x: 72, y: 700 }]])]);
+  });
+  await page.evaluate(() => MPDS.envoyer(Fab.pdf('neuf.pdf', [[{ t: 'Neuf 1', x: 72, y: 700, taille: 48 }], [{ t: 'Neuf 2', x: 72, y: 700, taille: 48 }]]), 'pdf'));
+  await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  await page.evaluate(() => {
+    __lacher();
+    __choisir([Fab.pdf('fin.pdf', [[{ t: 'Fin', x: 72, y: 700, taille: 48 }]])]);   // passe après les deux en attente
+  });
+  await expect(page.locator('#pdf-etat')).toContainText('depuis « fin.pdf »');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Neuf 1', 'Neuf 2', 'Fin']);
+});
+
 test('extraire : seulement les pages cochées, dans l\'ordre affiché ; le document n\'est pas modifié', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1500 });                // les 5 miniatures visibles : le glisser-déposer a besoin des deux cibles
   await ouvrirDoc(page, 'gros.pdf', 5);
