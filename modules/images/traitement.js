@@ -108,11 +108,14 @@
         }
       }
       if (reglages.mode !== 'meta' && type !== FORMATS[fmt]) avis.push('Converti en ' + NOM_FORMAT[type] + '.');
-      // Quel que soit le format choisi : un résultat plus lourd est signalé (une photo JPEG en PNG pèse 5 à 15 fois plus)
-      if (reglages.mode !== 'meta' && blob.size > fichier.size) {
-        avis.push(type === 'image/png'
-          ? 'Plus lourd que l\'original : le PNG convient aux captures d\'écran et aux logos ; pour une photo, choisissez JPEG ou WebP.'
-          : 'Le résultat est plus lourd que l\'original : baissez la qualité ou la taille.');
+      // Quel que soit le format choisi : un résultat plus lourd est signalé (une photo JPEG en PNG pèse 5 à 15 fois plus).
+      // HEIC : réencodage obligatoire, même en retrait des métadonnées ; plus lourd est attendu, on l'explique
+      if (blob.size > fichier.size && (reglages.mode !== 'meta' || fmt === 'heic')) {
+        avis.push(fmt === 'heic' && type !== 'image/png'
+          ? 'Plus lourd que l\'original : c\'est normal, le HEIC compresse bien mieux que le JPEG (jusqu\'à deux fois). Pour alléger, réduisez la taille ou la qualité.'
+          : type === 'image/png'
+            ? 'Plus lourd que l\'original : le PNG convient aux captures d\'écran et aux logos ; pour une photo, choisissez JPEG ou WebP.'
+            : 'Le résultat est plus lourd que l\'original : baissez la qualité ou la taille.');
       }
       if (fmt === 'gif') avis.push('GIF : seule la première image est gardée (pas d\'animation).');
       return { blob, nom: nomSortie(fichier.name, suffixe, EXT[type]), w, h, retires, avis };

@@ -5,7 +5,8 @@
 #                   description « Ville-Secrete » et position GPS : rien de cela ne doit sortir du module Images
 #   paysage.heic  : sans rotation ni métadonnée
 #   dix-bits.heic : 10 bits par composante (photos HDR de l'iPhone)
-import os, struct
+#   grain.heic    : grain aléatoire (graine fixe), fortement compressé : plus lourd une fois en JPEG
+import os, random, struct
 from PIL import Image
 import pillow_heif
 
@@ -30,3 +31,7 @@ for y in range(h):
     for x in range(w):
         px += struct.pack('<HHH', *((57344, 0, 0) if x < w // 2 else (0, 0, 57344)))
 pillow_heif.from_bytes(mode='RGB;16', size=(w, h), data=bytes(px)).save(os.path.join(ici, 'dix-bits.heic'), quality=90)
+
+alea = random.Random(1)
+grain = Image.frombytes('RGB', (200, 150), bytes(alea.randrange(256) for _ in range(200 * 150 * 3)))
+grain.save(os.path.join(ici, 'grain.heic'), quality=20)

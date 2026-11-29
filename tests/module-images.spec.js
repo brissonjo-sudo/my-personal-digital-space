@@ -303,7 +303,7 @@ test('Créer un PDF : une grande photo est réduite à 300 ppp ; une seule image
 
 // ---- HEIC (iPhone) ----
 // Photos synthétiques de tests/fichiers (generer-heic.py) : moitié gauche rouge, moitié droite bleue, 80 × 40
-const HEIC = ['portrait.heic', 'paysage.heic', 'dix-bits.heic'].map(n => ({ n, o: [...require('fs').readFileSync(require('path').join(__dirname, 'fichiers', n))] }));
+const HEIC = ['portrait.heic', 'paysage.heic', 'dix-bits.heic', 'grain.heic'].map(n => ({ n, o: [...require('fs').readFileSync(require('path').join(__dirname, 'fichiers', n))] }));
 const envoyerHeic = (page, noms) => page.evaluate(async fichiers => {
   for (const { n, o } of fichiers) await MPDS.envoyer(new File([new Uint8Array(o)], n), 'images');
 }, HEIC.filter(h => noms.includes(h.n)));
@@ -355,4 +355,15 @@ test('HEIC : composant inaccessible, message clair, nouvel essai possible une fo
   await page.unroute('**/libheif-bundle.js');
   await traiter(page);
   await expect(page.locator('.img-resultat')).toContainText('80 × 40 px');
+});
+
+test('HEIC plus lourd une fois en JPEG : signalé et expliqué (c\'est normal), même en retrait des métadonnées', async ({ page }) => {
+  await ouvrirImages(page);
+  await envoyerHeic(page, ['grain.heic']);
+  await traiter(page);
+  await expect(page.locator('.img-resultat')).toHaveClass(/img-plus-lourd/);
+  await expect(page.locator('.img-avis')).toHaveText([/^HEIC : retrait sans perte impossible/, /^Plus lourd que l'original : c'est normal, le HEIC compresse bien mieux que le JPEG/]);
+  await page.getByLabel(/Redimensionner, compresser ou convertir/).check();
+  await traiter(page);
+  await expect(page.locator('.img-avis')).toHaveText(['Converti en JPEG.', /^Plus lourd que l'original : c'est normal/]);
 });
