@@ -208,7 +208,7 @@ test('lot : .zip aux noms dédoublonnés ; réglages modifiés : résultats reti
   await expect(page.locator('#img-depot')).toBeVisible();
 });
 
-test('erreurs : HEIC, fichier qui n\'est pas une image, image abîmée ; les autres images sont traitées', async ({ page }) => {
+test('erreurs : HEIC tronqué, fichier qui n\'est pas une image, image abîmée ; les autres images sont traitées', async ({ page }) => {
   await ouvrirImages(page);
   await page.evaluate(async () => {
     const heic = new Uint8Array([0, 0, 0, 20, ...new TextEncoder().encode('ftypheic\0\0\0\0mif1')]);
@@ -219,8 +219,8 @@ test('erreurs : HEIC, fichier qui n\'est pas une image, image abîmée ; les aut
   await traiter(page);
   await expect(page.locator('#img-etat')).toContainText('1 image traitée, 3 en échec');
   await expect(page.locator('.img-erreur')).toHaveText([
-    /^Format HEIC \(iPhone\)/,
-    'Ce fichier n\'est pas une image reconnue (JPEG, PNG, WebP, GIF, BMP, AVIF).',
+    'Photo HEIC illisible (fichier abîmé ou incomplet).',
+    'Ce fichier n\'est pas une image reconnue (JPEG, PNG, WebP, GIF, BMP, AVIF, HEIC).',
     /^Image illisible par ce navigateur/,
   ]);
   await expect(page.locator('.img-resultat')).toHaveCount(1);
@@ -299,4 +299,71 @@ test('Créer un PDF : une grande photo est réduite à 300 ppp ; une seule image
   await page.getByRole('button', { name: 'Créer un PDF' }).click();
   await expect(page.locator('#img-etat')).toContainText('Aucune image lisible : PDF non créé. « x.png » non ajoutée');
   await expect(page).toHaveURL(/#\/images$/);
+});
+
+// ---- HEIC (iPhone) ----
+// Photos synthétiques de tests/fichiers (generer-heic.py) : moitié gauche rouge, moitié droite bleue, 80 × 40
+const HEIC = ['portrait.heic', 'paysage.heic', 'dix-bits.heic', 'grain.heic'].map(n => ({ n, o: [...require('fs').readFileSync(require('path').join(__dirname, 'fichiers', n))] }));
+const envoyerHeic = (page, noms) => page.evaluate(async fichiers => {
+  for (const { n, o } of fichiers) await MPDS.envoyer(new File([new Uint8Array(o)], n), 'images');
+}, HEIC.filter(h => noms.includes(h.n)));
+
+test('HEIC : lu par libheif, photo droite (rotation du fichier), sortie JPEG sans aucune métadonnée, 10 bits compris', async ({ page }) => {
+  await ouvrirImages(page);
+  await envoyerHeic(page, ['portrait.heic', 'paysage.heic', 'dix-bits.heic']);
+  await expect(page.locator('.img-meta').first()).toContainText('HEIC : aperçu indisponible, lu au traitement');   // Chromium : pas de décodeur HEIC
+  await traiter(page);
+  await expect(page.locator('#img-etat')).toContainText('3 images traitées');
+  await expect(page.locator('.img-resultat')).toHaveText([/40 × 80 px/, /80 × 40 px/, /80 × 40 px/]);
+  await expect(page.locator('.img-resultat').first()).toContainText('40 × 80 px');   // rotation enregistrée dans le fichier appliquée une fois
+  await expect(page.locator('.img-avis').first()).toHaveText('HEIC : retrait sans perte impossible, photo réencodée en JPEG (qualité 92), sans aucune métadonnée.');
+  const portrait = await telecharger(page, page.getByRole('button', { name: 'Télécharger « portrait (sans métadonnées).jpg »' }));
+  expect(portrait.octets.subarray(0, 3)).toEqual(Buffer.from([0xFF, 0xD8, 0xFF]));
+  for (const s of ['Ville-Secrete', 'Exif', 'GPS']) expect(contient(portrait.octets, s), s).toBe(false);
+  const c = await couleurs(page, portrait.octets, [[20, 10], [20, 70]]);
+  expect([c.w, c.h]).toEqual([40, 80]);
+  expect(rouge(c.px[0]) && bleu(c.px[1])).toBe(true);           // gauche rouge → haut : tournée de 90° dans le bon sens
+  const dix = await telecharger(page, page.getByRole('button', { name: 'Télécharger « dix-bits (sans métadonnées).jpg »' }));
+  const d = await couleurs(page, dix.octets, [[10, 20], [70, 20]]);
+  expect(rouge(d.px[0]) && bleu(d.px[1])).toBe(true);
+
+  // réencoder, format « identique à l'original » : le navigateur n'écrit pas le HEIC → JPEG, annoncé
+  await page.getByLabel(/Redimensionner, compresser ou convertir/).check();
+  await traiter(page);
+  await expect(page.locator('.img-resultat').first()).toContainText('40 × 80 px');
+  await expect(page.locator('.img-item').first().locator('.img-avis')).toContainText(['Converti en JPEG.']);
+  await expect(page.getByRole('button', { name: 'Télécharger « portrait (optimisée).jpg »' })).toBeVisible();
+
+  // Créer un PDF : la photo HEIC donne une page en portrait, droite
+  await page.getByRole('button', { name: 'Créer un PDF' }).click();
+  await expect(page.locator('#pdf-nb')).toHaveText('3 pages');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Enregistrer le PDF', exact: true }).click()]);
+  const pdf = fs.readFileSync(await dl.path());
+  for (const s of ['Ville-Secrete', 'Exif']) expect(contient(pdf, s), s).toBe(false);
+  const [p1, p2] = await lirePdf(page, pdf, [[0.5, 0.3], [0.5, 0.7]]);
+  expect([p1.taille, p1.images]).toEqual([[595, 842], [[40, 80]]]);
+  expect(rouge(p1.px[0]) && bleu(p1.px[1])).toBe(true);
+  expect(p2.taille).toEqual([842, 595]);
+});
+
+test('HEIC : composant inaccessible, message clair, nouvel essai possible une fois la connexion revenue', async ({ page }) => {
+  await ouvrirImages(page);
+  await page.route('**/libheif-bundle.js', r => r.abort());
+  await envoyerHeic(page, ['paysage.heic']);
+  await traiter(page);
+  await expect(page.locator('.img-erreur')).toContainText('Le composant de lecture HEIC est inaccessible ou altéré');
+  await page.unroute('**/libheif-bundle.js');
+  await traiter(page);
+  await expect(page.locator('.img-resultat')).toContainText('80 × 40 px');
+});
+
+test('HEIC plus lourd une fois en JPEG : signalé et expliqué (c\'est normal), même en retrait des métadonnées', async ({ page }) => {
+  await ouvrirImages(page);
+  await envoyerHeic(page, ['grain.heic']);
+  await traiter(page);
+  await expect(page.locator('.img-resultat')).toHaveClass(/img-plus-lourd/);
+  await expect(page.locator('.img-avis')).toHaveText([/^HEIC : retrait sans perte impossible/, /^Plus lourd que l'original : c'est normal, le HEIC compresse bien mieux que le JPEG/]);
+  await page.getByLabel(/Redimensionner, compresser ou convertir/).check();
+  await traiter(page);
+  await expect(page.locator('.img-avis')).toHaveText(['Converti en JPEG.', /^Plus lourd que l'original : c'est normal/]);
 });

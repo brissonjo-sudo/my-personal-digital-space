@@ -1,7 +1,7 @@
 // Module Images — créer un PDF : une page A4 par image, dans l'ordre de la liste, en portrait ou en paysage
 // selon l'image, agrandie ou réduite pour remplir la page dans une marge de 10 mm, centrée. Chaque image est
 // décodée (orientation EXIF appliquée) puis réencodée : aucune métadonnée (EXIF, position GPS…) ne passe dans
-// le PDF. Photos (JPEG, WebP, AVIF…) en JPEG ; images sans perte (PNG, GIF, BMP : captures, logos) en PNG, pour
+// le PDF. Photos (JPEG, WebP, AVIF, HEIC…) en JPEG ; images sans perte (PNG, GIF, BMP : captures, logos) en PNG, pour
 // un texte net. Au plus 300 ppp à la taille affichée : une image plus fine est réduite (poids du PDF).
 // Dépend de traitement.js (MPDS.imgTraitement), metadonnees.js (MPDS.imgMeta) et de pdf-lib (MPDS.pdfExport).
 // Publie MPDS.imgVersPdf.{ creer, cadre }.
@@ -20,8 +20,8 @@
   // Une image → une page du document `doc` (pdf-lib)
   async function page(doc, fichier) {
     const T = MPDS.imgTraitement;
-    const png = SANS_PERTE.has(MPDS.imgMeta.format(new Uint8Array(await fichier.slice(0, 64).arrayBuffer())));
-    const bmp = await T.image(fichier);
+    const fmt = MPDS.imgMeta.format(new Uint8Array(await fichier.slice(0, 64).arrayBuffer())), png = SANS_PERTE.has(fmt);
+    const bmp = await T.image(fichier, fmt);
     try {
       const c = cadre(bmp.width, bmp.height), r = Math.min(1, c.dw / 72 * PPP / bmp.width);
       const blob = await T.encoder(bmp, Math.max(1, Math.round(bmp.width * r)), Math.max(1, Math.round(bmp.height * r)),

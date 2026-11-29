@@ -61,6 +61,7 @@ const PRECACHE = [
   './modules/pdf/visionneuse.js',
   './modules/images/images.css',
   './modules/images/metadonnees.js',
+  './modules/images/heic.js',
   './modules/images/traitement.js',
   './modules/images/vers-pdf.js',
   './modules/images/images.js',
@@ -82,10 +83,10 @@ const PRECACHE_OPTIONNEL = ['https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1
 
 const LOCAUX = new Set(PRECACHE.filter(u => /^\.\/.+\.(js|css|woff2)$/.test(u)).map(u => new URL(u, self.location).href));
 
-// OCR (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
+// OCR, lecture HEIC (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
 const NPM = 'https://cdn.jsdelivr.net/npm';
-const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`, `${NPM}/marked@`];
+const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`, `${NPM}/marked@`, `${NPM}/libheif-js@`];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

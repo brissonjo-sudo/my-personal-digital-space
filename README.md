@@ -19,7 +19,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | 📑 **PDF** : remplir les formulaires (AcroForm : texte, cases, boutons radio, listes), aplatis à l'export ; PDF chiffrés sans mot de passe d'ouverture pris en charge (testé sur fichiers générés, pas encore sur de vrais Cerfa) | ✅ disponible |
 | 📑 → 📝 **Passerelle** : « Convertir en Markdown » envoie le PDF tel qu'affiché (pages, annotations, formulaire) au module Convertir, en mémoire | ✅ disponible |
 | 🔤 **Texte** : compter, nettoyer une copie de PDF, changer la casse, trier et dédoublonner des lignes, rechercher et remplacer (expressions régulières comprises), comparer deux versions mot à mot | ✅ disponible |
-| 🖼️ **Images** : retirer les métadonnées sans perte (position GPS, appareil, dates, vidéo cachée), redimensionner, compresser, convertir (JPEG, PNG, WebP), par lot en `.zip` ; « Créer un PDF » (une page A4 par image, sans métadonnées) ; « Lire le texte » envoie l'image au module Convertir (OCR) | ✅ disponible |
+| 🖼️ **Images** : retirer les métadonnées sans perte (position GPS, appareil, dates, vidéo cachée), redimensionner, compresser, convertir (JPEG, PNG, WebP ; photos HEIC de l'iPhone lues), par lot en `.zip` ; « Créer un PDF » (une page A4 par image, sans métadonnées) ; « Lire le texte » envoie l'image au module Convertir (OCR) | ✅ disponible |
 
 ---
 
@@ -54,7 +54,9 @@ Le HTML présent dans le Markdown est montré comme du texte, jamais interprét�
 3. **Traitez**, puis **téléchargez** chaque image, ou tout en `.zip`.
 4. Ou bien **Créer un PDF** : une page A4 par image, dans l'ordre de la liste, en portrait ou en paysage selon l'image, agrandie ou réduite pour remplir la page (marge de 10 mm). Les photos sont redressées et réencodées en JPEG, les captures et logos (PNG, GIF, BMP) gardés sans perte en PNG ; aucune métadonnée ne passe dans le PDF ; au plus 300 ppp, une image plus fine est réduite. Le PDF s'ouvre dans le module **PDF** : réordonnez, compressez, enregistrez. Une image illisible est sautée et nommée.
 
-Photo tournée par son EXIF (portrait pris au téléphone) : en retrait sans perte, un EXIF minimal ne contenant **que l'orientation** est réécrit, pour qu'elle reste droite ; rien d'autre ne subsiste (ni position, ni appareil, ni date). Les photos HEIC (iPhone) ne sont pas lisibles par les navigateurs : un message explique comment obtenir du JPEG.
+Photo tournée par son EXIF (portrait pris au téléphone) : en retrait sans perte, un EXIF minimal ne contenant **que l'orientation** est réécrit, pour qu'elle reste droite ; rien d'autre ne subsiste (ni position, ni appareil, ni date).
+
+**Photos HEIC (iPhone)** : lues dans l'application. Safari les décode lui-même ; ailleurs, la bibliothèque libheif (≈ 2 Mo) est téléchargée au premier HEIC traité, vérifiée par son empreinte, puis gardée pour l'usage hors ligne. La photo est redressée selon la rotation enregistrée dans le fichier, et les photos 10 bits sont prises en charge. Le navigateur ne sait pas écrire le HEIC : la photo sort en JPEG, sans aucune métadonnée (le retrait sans perte est impossible pour ce format). Pas d'aperçu dans la liste hors Safari : l'image est lue au traitement.
 
 ---
 
@@ -190,7 +192,7 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 - **Un dossier, zéro build** :
   - `index.html` — coquille : sécurité (CSP), bibliothèques, barre latérale
   - `commun/` — routeur entre modules (`#/convertir`…), passerelle de fichiers en mémoire, jetons et styles communs (`style.css`, identité « Registre » : marine sobre, thème sombre automatique), icônes SVG au trait (`icones.js`, aucune bibliothèque) et `polices/` (voir ci-dessous)
-  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `depot.js` (lecture et contrôle des fichiers, glisser-déposer), `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Convertir, sens inverse : `markdown-dom.js` (analyse du Markdown, aperçu mis en forme et impression, sans `innerHTML`), `vers-word.js` (Markdown → WordprocessingML) et `word-parties.js` (styles, numérotation et parties fixes du `.docx`). Module Texte : `outils.js` (fonctions pures ; rechercher/remplacer et comparer dans un worker interruptible) et `texte.js` (interface). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`), `vers-pdf.js` (une page A4 par image, pdf-lib) et `images.js` (interface)
+  - `modules/<nom>/` — un dossier par module (scripts et styles). Module PDF : `pages.js` (modèle des pages affichées), `export.js` (reconstruit un PDF neuf), `miniatures.js`, `actions.js`, `annotations.js` (annotations par page, en points PDF, pile d'annulation), `calque.js` (calque SVG et gestes), `outils.js` (barre d'outils, raccourcis), `detourage.js` (contrôle et détourage de l'image de signature), `signature.js` (fenêtre de signature), `coffre.js` (signature enregistrée, chiffrée), `tampons.js` (catalogue, rendu, export des tampons), `formulaire.js` (détection, valeurs et couche de saisie des formulaires), `formulaire-export.js` (valeurs appliquées puis aplaties à l'export), `gabarit.js` (balisage de l'écran), `visionneuse.js`, `depot.js` (lecture et contrôle des fichiers, glisser-déposer), `molette.js` (zoom et changement de page à la molette), `coordonnees.js` (point d'affichage ↔ point PDF), `texte.js` (contrôle de l'encodage WinAnsi du texte dessiné), `trame.js` (page rendue en image, zones caviardées noircies dans les pixels), `recherche.js` (recherche de texte pour le caviardage et contrôle du fichier exporté), `caviardage.js` (panneau « Rechercher et caviarder »), `optimisation.js` (réécriture sans perte) et `compression.js` (panneau « Compresser »). Module Convertir, sens inverse : `markdown-dom.js` (analyse du Markdown, aperçu mis en forme et impression, sans `innerHTML`), `vers-word.js` (Markdown → WordprocessingML) et `word-parties.js` (styles, numérotation et parties fixes du `.docx`). Module Texte : `outils.js` (fonctions pures ; rechercher/remplacer et comparer dans un worker interruptible) et `texte.js` (interface). Module Images : `metadonnees.js` (format reconnu aux premiers octets, retrait sans perte des métadonnées JPEG et PNG par liste blanche), `traitement.js` (décodage, redimensionnement, encodage par Canvas, contrôle du fichier produit, `.zip`), `vers-pdf.js` (une page A4 par image, pdf-lib), `heic.js` (lecture des photos HEIC, libheif) et `images.js` (interface)
   - Le dossier complet fonctionne aussi ouvert depuis le disque (`file://`), sans le mode hors ligne : scripts classiques uniquement, pas de modules ES
   - `sw.js` — service worker : cache hors ligne (fichier séparé obligatoire, doit être servi en HTTP(S) même-origine)
   - `manifest.webmanifest` — manifeste PWA (installation)
@@ -200,6 +202,7 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 - **Hors ligne (PWA)** : le service worker met en cache les bibliothèques à la première visite, et les fichiers de l'OCR à son premier usage
 - **Bibliothèques tierces** : chargées depuis [cdnjs.cloudflare.com](https://cdnjs.com), [cdn.sheetjs.com](https://cdn.sheetjs.com) pour SheetJS (plus publié sur cdnjs depuis la 0.18.5, vulnérable) et [jsDelivr](https://www.jsdelivr.com) pour l'OCR, l'écriture de PDF et l'analyse du Markdown ([marked](https://marked.js.org) 18.2.0, chargé à la demande, ≈ 50 Ko), versions épinglées, empreintes SRI vérifiées
 - **Écriture de PDF** : [`@cantoo/pdf-lib`](https://github.com/cantoo-scribe/pdf-lib) 2.11.1 (fork maintenu de pdf-lib, qui n'est plus publié depuis 2021 et ne sait pas ouvrir un PDF chiffré, comme beaucoup de Cerfa). Chargée **à la demande** au premier enregistrement (≈ 600 Ko) : `MPDS.chargerScript` télécharge le fichier, vérifie son empreinte SRI, puis l'exécute depuis une URL `blob:`. Elle n'a donc pas de balise dans la page et la CSP est inchangée
+- **Lecture HEIC** : [libheif-js](https://github.com/catdad-experiments/libheif-js) 1.23.5 (libheif compilé en WebAssembly, binaire inclus dans le fichier `libheif-wasm/libheif-bundle.js`, ≈ 2 Mo). Chargée à la demande au premier HEIC, comme pdf-lib (empreinte SRI, URL `blob:`) ; une seule requête, aucun `.wasm` séparé, CSP inchangée (`'wasm-unsafe-eval'` y figurait déjà pour l'OCR). Mise en cache hors ligne au premier usage
 - **Polices auto-hébergées** : Source Serif 4 (titres) et Source Sans 3 (texte), sous-ensemble latin en woff2 dans `commun/polices/`, installées depuis les paquets npm `@fontsource/*` 5.3.1. Aucune requête vers un service de polices (la CSP n'autorise que `font-src 'self'`). Licence SIL Open Font License 1.1 : `commun/polices/LICENCE-OFL.txt`
 - **Accessibilité** : navigation clavier complète, contrastes vérifiés par un test (4,5:1 pour le texte, 3:1 pour les contrôles et le focus, thèmes clair et sombre), cibles d'au moins 36 px, focus visible, focus piégé dans la fenêtre d'aperçu, attributs ARIA, journal annoncé aux lecteurs d'écran (`aria-live`)
 - **Compatibilité** : Chrome, Edge et Firefox récents ; tests automatisés sous Chromium
@@ -267,6 +270,26 @@ L'application ne demande ni compilation ni dépendance : `package.json` ne sert 
 ## 📜 Licence
 
 MIT — voir le fichier `LICENSE`. Utilisez, modifiez, partagez librement.
+
+### Bibliothèques tierces
+
+Aucune n'est copiée dans ce dépôt : chacune est chargée telle quelle, comme un fichier séparé, depuis son CDN officiel, à une version épinglée (empreinte SRI). Chacune reste remplaçable par une version modifiée en changeant son adresse et son empreinte (`index.html`, ou la table `INTEGRITE` de `commun/pdfjs.js`).
+
+| Bibliothèque | Version | Licence | Sources |
+|---|---|---|---|
+| mammoth | 1.6.0 | BSD-2-Clause | [github.com/mwilliamson/mammoth.js](https://github.com/mwilliamson/mammoth.js) |
+| Turndown | 7.1.2 | MIT | [github.com/mixmark-io/turndown](https://github.com/mixmark-io/turndown) |
+| PDF.js | 3.11.174 | Apache-2.0 | [github.com/mozilla/pdf.js](https://github.com/mozilla/pdf.js) |
+| SheetJS | 0.20.3 | Apache-2.0 | [git.sheetjs.com/sheetjs/sheetjs](https://git.sheetjs.com/sheetjs/sheetjs) |
+| PapaParse | 5.4.1 | MIT | [github.com/mholt/PapaParse](https://github.com/mholt/PapaParse) |
+| JSZip | 3.10.1 | MIT (double licence MIT ou GPL-3.0, utilisée sous MIT) | [github.com/Stuk/jszip](https://github.com/Stuk/jszip) |
+| @cantoo/pdf-lib | 2.11.1 | MIT | [github.com/cantoo-scribe/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) |
+| marked | 18.2.0 | MIT | [github.com/markedjs/marked](https://github.com/markedjs/marked) |
+| Tesseract.js et tesseract.js-core | 7.0.0 | Apache-2.0 | [github.com/naptha/tesseract.js](https://github.com/naptha/tesseract.js) |
+| Données de langue française (@tesseract.js-data/fra) | 1.0.0 | MIT | [npmjs.com/package/@tesseract.js-data/fra](https://www.npmjs.com/package/@tesseract.js-data/fra) |
+| libheif-js (libheif) | 1.23.5 | **LGPL-3.0** | [github.com/catdad-experiments/libheif-js](https://github.com/catdad-experiments/libheif-js) (version 1.23.5) et [github.com/strukturag/libheif](https://github.com/strukturag/libheif) |
+
+libheif est sous licence LGPL-3.0 : elle n'est ni modifiée ni fusionnée au code de l'application, qui l'appelle seulement ; le fichier chargé est celui publié sur npm (`libheif-js@1.23.5`).
 
 ---
 

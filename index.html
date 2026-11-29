@@ -52,7 +52,8 @@
        et au worker ; markdown-dom.js, word-parties.js et vers-word.js : Markdown vers Word et PDF, analyseur
        marked chargé à la demande), puis module PDF (modèle de pages, export, miniatures, actions, annotations, visionneuse ; la
        bibliothèque d'écriture PDF n'est chargée qu'au premier export, voir commun/pdfjs.js), puis module Images
-       (métadonnées, traitement, interface ; aucune bibliothèque, le .zip utilise JSZip), puis module Texte
+       (métadonnées, HEIC, traitement, PDF, interface ; libheif chargée au premier HEIC, pdf-lib au premier PDF,
+       le .zip utilise JSZip), puis module Texte
        (outils en fonctions pures, interface ; aucune bibliothèque). Scripts classiques :
        l'application fonctionne aussi ouverte depuis le disque (file://). -->
   <script defer src="commun/coeur.js"></script>
@@ -88,6 +89,7 @@
   <script defer src="modules/pdf/depot.js"></script>
   <script defer src="modules/pdf/visionneuse.js"></script>
   <script defer src="modules/images/metadonnees.js"></script>
+  <script defer src="modules/images/heic.js"></script>
   <script defer src="modules/images/traitement.js"></script>
   <script defer src="modules/images/vers-pdf.js"></script>
   <script defer src="modules/images/images.js"></script>
