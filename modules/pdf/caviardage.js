@@ -1,6 +1,7 @@
 // Module PDF — caviardage par recherche : bouton « Rechercher et caviarder » dans la bande d'outils et
 // panneau sous la barre. Cherche le terme dans tout le document (recherche.js), annonce les pages sans
 // texte (scans : non cherchables), puis pose les zones noires en un seul geste, annulable d'un Ctrl+Z.
+// « Repérer les données personnelles » : même parcours, avec les motifs de donnees-perso.js au lieu d'un terme.
 // Publie MPDS.pdfCaviardage.creer(ctx) ; ctx = { modele, annotations, barre, aller(n), message(texte, erreur) }.
 (() => {
   'use strict';
@@ -10,10 +11,14 @@
     return e;
   };
   const pages = l => (l.length > 1 ? 'pages ' : 'page ') + l.join(', ');
+  const scans = l => (l.length ? ' Attention, ' + pages(l) + ' sans texte (image ou scan) : la recherche n\'y voit rien, caviardez à la main.' : '');
+  // « 2 e-mails, 1 téléphone » dans l'ordre des types
+  const decompte = trouvees => MPDS.pdfDonneesPerso.TYPES.map(t => [t, trouvees.filter(d => d.type === t.id).length])
+    .filter(([, n]) => n).map(([t, n]) => n + ' ' + (n > 1 ? t.plusieurs : t.un)).join(', ');
 
   function creer(ctx) {
     const { modele, annotations, barre } = ctx;
-    let trouve = null, jeton = 0;   // dernier résultat : { terme, poses: [[entrée de page, zone]] }
+    let trouve = null, jeton = 0;   // dernier résultat : { termes, poses: [[entrée de page, zone]] }
 
     const ouvrir = el('button', { type: 'button', className: 'pdf-btn', id: 'pdf-rechercher', title: 'Rechercher un mot et le caviarder partout' },
       MPDS.icones.creer('rechercher'), ' Rechercher et caviarder');
@@ -24,9 +29,11 @@
     fermerBtn.setAttribute('aria-label', 'Fermer la recherche');
     const resultat = el('p', { className: 'pdf-cav-resultat', id: 'pdf-cav-resultat' });
     resultat.setAttribute('role', 'status');
+    const reperer = el('button', { type: 'button', className: 'pdf-btn', id: 'pdf-cav-perso',
+      title: 'E-mails, téléphones, NIR, IBAN et plaques ; pas les noms ni les adresses' }, 'Repérer les données personnelles');
     const panneau = el('form', { className: 'pdf-cav', id: 'pdf-cav', hidden: true },
       el('label', { className: 'pdf-reglage' }, 'Mot ou expression à caviarder ', champ),
-      el('button', { type: 'submit', className: 'pdf-btn' }, 'Chercher'), poser, fermerBtn, resultat);
+      el('button', { type: 'submit', className: 'pdf-btn' }, 'Chercher'), reperer, poser, fermerBtn, resultat);
     panneau.setAttribute('role', 'search');
     panneau.setAttribute('aria-label', 'Rechercher et caviarder');
     barre.after(panneau);
@@ -36,30 +43,51 @@
       panneau.hidden = true; poser.hidden = true; champ.value = ''; resultat.textContent = '';
     }
 
-    async function chercher() {
-      const terme = champ.value.trim(), cible = MPDS.pdfRecherche.normaliser(terme), mon = ++jeton;
+    // Parcourt toutes les pages avec analyser(page PDF.js) → { zones, n, sansTexte, trouvees? } ; null si la
+    // recherche a été dépassée (nouvelle recherche, panneau fermé ou document changé entre-temps) ou a échoué
+    async function parcourir(analyser) {
+      const mon = ++jeton;
       trouve = null; poser.hidden = true;
-      if (cible.length < 2) { resultat.textContent = 'Saisissez au moins 2 caractères.'; return; }
       resultat.textContent = 'Recherche en cours…';
-      const poses = [], avec = [], sans = [];
-      let n = 0;
+      const b = { poses: [], avec: [], sans: [], n: 0, trouvees: [] };
       try {
         for (const [k, entree] of modele.liste.slice().entries()) {
-          const r = await MPDS.pdfRecherche.chercherPage(await entree.source.doc.getPage(entree.index + 1), cible);
-          if (mon !== jeton) return;   // nouvelle recherche, panneau fermé ou document changé entre-temps
-          if (r.sansTexte) sans.push(k + 1);
-          if (r.n) { n += r.n; avec.push(k + 1); for (const z of r.zones) poses.push([entree, { type: 'caviar', ...z }]); }
+          const r = await analyser(await entree.source.doc.getPage(entree.index + 1));
+          if (mon !== jeton) return null;
+          if (r.sansTexte) b.sans.push(k + 1);
+          if (r.n) { b.n += r.n; b.avec.push(k + 1); for (const z of r.zones) b.poses.push([entree, { type: 'caviar', ...z }]); }
+          b.trouvees.push(...(r.trouvees || []));
         }
       } catch (err) {
         if (mon === jeton) resultat.textContent = 'Recherche impossible (' + err.message + ').';
-        return;
+        return null;
       }
-      trouve = { terme, poses };
+      return b;
+    }
+    const proposer = (n, termes, poses, un, plusieurs) => {
+      trouve = { termes, poses };
+      if (n) { poser.textContent = n > 1 ? 'Caviarder les ' + n + ' ' + plusieurs : 'Caviarder ' + un; poser.hidden = false; }
+    };
+
+    async function chercher() {
+      const terme = champ.value.trim(), cible = MPDS.pdfRecherche.normaliser(terme);
+      if (cible.length < 2) { jeton++; trouve = null; poser.hidden = true; resultat.textContent = 'Saisissez au moins 2 caractères.'; return; }
+      const b = await parcourir(p => MPDS.pdfRecherche.chercherPage(p, cible));
+      if (!b) return;
       // « 0 occurrence » n'est jamais présenté comme un document propre : les pages sans texte sont nommées
-      resultat.textContent = (n ? '« ' + terme + ' » : ' + n + (n > 1 ? ' occurrences, ' : ' occurrence, ') + pages(avec) + '.'
-        : 'Aucune occurrence de « ' + terme + ' » dans le texte du document.')
-        + (sans.length ? ' Attention, ' + pages(sans) + ' sans texte (image ou scan) : la recherche n\'y voit rien, caviardez à la main.' : '');
-      if (n) { poser.textContent = n > 1 ? 'Caviarder les ' + n + ' occurrences' : 'Caviarder l\'occurrence'; poser.hidden = false; }
+      resultat.textContent = (b.n ? '« ' + terme + ' » : ' + b.n + (b.n > 1 ? ' occurrences, ' : ' occurrence, ') + pages(b.avec) + '.'
+        : 'Aucune occurrence de « ' + terme + ' » dans le texte du document.') + scans(b.sans);
+      proposer(b.n, [terme], b.poses, 'l\'occurrence', 'occurrences');
+    }
+
+    // Les noms, adresses et organisations ne sont jamais repérés : le résultat le dit à chaque fois
+    async function repererDonnees() {
+      const b = await parcourir(p => MPDS.pdfRecherche.chercherDonnees(p));
+      if (!b) return;
+      resultat.textContent = (b.n ? 'Données personnelles repérées : ' + decompte(b.trouvees) + ', ' + pages(b.avec) + '.'
+        : 'Aucune donnée personnelle repérée (e-mail, téléphone, NIR, IBAN, plaque).')
+        + ' Les noms, adresses et organisations ne sont pas repérés : relisez le document.' + scans(b.sans);
+      proposer(b.n, [...new Set(b.trouvees.map(d => d.valeur))], b.poses, 'la donnée', 'données');
     }
 
     ouvrir.addEventListener('click', () => {
@@ -70,10 +98,11 @@
     champ.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); fermer(); ouvrir.focus(); } });
     champ.addEventListener('input', () => { trouve = null; poser.hidden = true; });
     panneau.addEventListener('submit', e => { e.preventDefault(); chercher(); });
+    reperer.addEventListener('click', repererDonnees);
     poser.addEventListener('click', () => {
       if (!trouve) return;
       const vivantes = trouve.poses.filter(([entree]) => modele.liste.includes(entree));
-      modele.termes.add(trouve.terme);   // contrôlé dans le fichier exporté (recherche.js, verifier)
+      for (const t of trouve.termes) modele.termes.add(t);   // contrôlés dans le fichier exporté (recherche.js, verifier)
       annotations.ajouterLot(vivantes);
       trouve = null; poser.hidden = true;
       resultat.textContent = vivantes.length + (vivantes.length > 1 ? ' zones noires posées.' : ' zone noire posée.')
