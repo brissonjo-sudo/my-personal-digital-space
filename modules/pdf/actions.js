@@ -1,7 +1,7 @@
-// Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, fusionner un PDF,
-// extraire la sélection, enregistrer. Dépend de pages.js (modèle) et export.js. Publie
+// Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, extraire la
+// sélection, enregistrer ; bouton du mode fusion (fusion.js). Dépend de pages.js (modèle) et export.js. Publie
 // MPDS.pdfActions.creer(ctx).
-//   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur), ajouter(fichiers) }
+//   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur) }
 (() => {
   'use strict';
   // [clé, libellé (= nom accessible), icône, zone : 'pages' (panneau, icône seule) ou 'doc' (en-tête, avec libellé), classe]
@@ -9,8 +9,8 @@
     ['gauche', 'Pivoter à gauche', 'pivoter-gauche', 'pages'], ['droite', 'Pivoter à droite', 'pivoter-droite', 'pages'],
     ['monter', 'Monter la page', 'monter', 'pages'], ['descendre', 'Descendre la page', 'descendre', 'pages'],
     ['supprimer', 'Supprimer', 'supprimer', 'pages'], ['extraire', 'Extraire la sélection', 'extraire', 'pages'],
-    // à côté d'« Ouvrir un PDF », qui remplace le document : la fusion un à un doit se voir
-    ['ajouter', 'Fusionner un PDF', 'ajouter', 'doc'],
+    // à côté d'« Ouvrir un PDF », qui remplace le document : la fusion doit se voir (bascule : fusion.js)
+    ['fusion', 'Fusionner des PDF', 'ajouter', 'doc'],
     ['compresser', 'Compresser', 'compresser', 'doc'],
     ['markdown', 'Convertir en Markdown', 'markdown', 'doc'],
     ['enregistrer', 'Enregistrer le PDF', 'enregistrer', 'doc', 'pdf-btn-primaire'],
@@ -28,15 +28,12 @@
       else el.append(' ' + libelle);
       b[cle] = el; (zone === 'pages' ? barre : barreDoc).append(el);
     }
-    b.ajouter.title = 'Ajoute les pages d\'un ou plusieurs PDF à la fin du document ouvert';
-    const fichier = document.createElement('input');
-    fichier.type = 'file'; fichier.id = 'pdf-ajout'; fichier.accept = '.pdf,application/pdf'; fichier.multiple = true; fichier.hidden = true;
-    barre.append(fichier);
+    b.fusion.title = 'Mode fusion : les PDF glissés s\'ajoutent au document ; ordre à choisir sur de petites miniatures';
 
     function maj() {
       const n = modele.liste.length, ouvert = n > 0, cur = ctx.courante();
       const toutes = ouvert && modele.cibles(cur).length >= n;
-      for (const k of ['gauche', 'droite', 'ajouter', 'compresser', 'markdown', 'enregistrer']) b[k].disabled = !ouvert || occupe;
+      for (const k of ['gauche', 'droite', 'compresser', 'markdown', 'enregistrer']) b[k].disabled = !ouvert || occupe;
       b.supprimer.disabled = !ouvert || occupe || toutes;
       b.supprimer.title = toutes ? 'Impossible de supprimer toutes les pages du document' : 'Supprimer';
       b.monter.disabled = !ouvert || occupe || cur <= 1;
@@ -56,11 +53,9 @@
     const deplacer = sens => () => { const c = ctx.courante(); modele.deplacer(modele.liste[c - 1], c - 1 + sens); ctx.rafraichir({}); };
     b.monter.addEventListener('click', deplacer(-1));
     b.descendre.addEventListener('click', deplacer(1));
-    b.ajouter.addEventListener('click', () => fichier.click());
     // Compresser : panneau sous l'en-tête (compression.js)
     const compression = MPDS.pdfCompression.creer({ modele, apres: barreDoc.closest('.pdf-entete'), nom: ctx.nom, message: ctx.message });
     b.compresser.addEventListener('click', () => compression.basculer());
-    fichier.addEventListener('change', () => { const f = [...fichier.files]; fichier.value = ''; ctx.ajouter(f); });
 
     // Construit le PDF des pages données et le livre (téléchargement par défaut) ; erreurs
     // (bibliothèque, export) affichées
@@ -93,7 +88,7 @@
       // les avis sur le contenu (XFA abandonné, champ non figé) suivent le fichier : le module PDF est masqué à l'envoi
       (octets, nom, avis) => MPDS.envoyer(new File([octets], nom.replace(/\.pdf$/i, '') + '.pdf', { type: 'application/pdf' }), 'convertir', { avis })));
 
-    return { maj, fermer: compression.fermer };
+    return { maj, fermer: compression.fermer, boutonFusion: b.fusion };
   }
 
   MPDS.pdfActions = { creer };

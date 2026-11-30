@@ -128,6 +128,38 @@
   .pdf-barre-annot { padding-top: .35rem; padding-bottom: .35rem; }
 }
 
+/* ---- Mode fusion (fusion.js) : le panneau Pages devient une planche de petites miniatures, groupées par
+   fichier ; l'aperçu de la page courante reste à côté ---- */
+.pdf-cible { outline: 2px solid var(--accent-fort); outline-offset: 1px; }
+.pdf-fusion { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; font-size: .85rem; color: var(--muted); }
+.pdf-fusion p { flex: 1 1 11rem; margin: 0; }
+.pdf-mode-fusion:not([data-etat="vide"]) .pdf-pages-tete { flex-flow: row wrap; align-items: center; gap: .25rem .75rem; }
+.pdf-mode-fusion:not([data-etat="vide"]) .pdf-fusion { display: contents; }
+.pdf-mode-fusion:not([data-etat="vide"]) .pdf-fusion p { flex: 1 0 100%; width: 0; }
+.pdf-mode-fusion:not([data-etat="vide"]) .pdf-pages { flex: 3 1 0; min-width: 0; }
+.pdf-mode-fusion .pdf-scene { flex: 2 1 0; }
+.pdf-mode-fusion .pdf-miniatures { flex-flow: row wrap; align-items: flex-start; align-content: flex-start; gap: .4rem; overflow: hidden auto; }
+.pdf-mode-fusion .pdf-mini-item { width: 4.1rem; }
+.pdf-mode-fusion .pdf-mini { gap: 0; padding: .15rem; }
+.pdf-mode-fusion .pdf-mini canvas { width: 3.5rem; }
+.pdf-mode-fusion .pdf-coche { top: .2rem; left: .2rem; }
+.pdf-lot {
+  min-width: min(10.5rem, 100%); max-width: 100%; padding: .15rem .25rem;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.pdf-lot.pdf-glisse { opacity: .4; }
+.pdf-lot-tete { display: flex; align-items: center; gap: .15rem; padding-left: .35rem; cursor: grab; }
+.pdf-lot-tete:hover { background: var(--fond-2); }
+.pdf-lot-nom { flex: 1 1 auto; width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85rem; font-weight: 600; }
+.pdf-lot-tete .pdf-btn { width: 2rem; height: 2rem; min-width: 0; min-height: 0; border-color: transparent; background: transparent; }
+.pdf-lot-pages { display: flex; flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .pdf-mode-fusion .pdf-pages, .pdf-mode-fusion:not([data-etat="vide"]) .pdf-pages { order: 0; flex: none; }
+  .pdf-mode-fusion .pdf-pages-tete { flex-wrap: wrap; }
+  .pdf-mode-fusion .pdf-miniatures { flex: none; max-height: 60vh; }
+  .pdf-mode-fusion .pdf-scene { flex: 1; }
+}
+
 /* ---- Annotations : calque SVG au-dessus du canvas, zone de saisie du texte ---- */
 .pdf-feuille { position: relative; width: fit-content; margin: 0 auto; }
 .pdf-calque { position: absolute; top: 0; left: 0; touch-action: none; user-select: none; cursor: default; }

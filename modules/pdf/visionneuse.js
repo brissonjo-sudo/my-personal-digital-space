@@ -9,10 +9,9 @@
   const MARGE = 32;            // marge horizontale de la scène (2 × 1rem, voir pdf.css)
   const MAX_PIXELS = 16777216; // plafond de pixels d'un canvas de rendu (valeur de PDF.js, maxCanvasPixels)
 
-
   let racine = null, module = null, q = null;   // section du module, son conteneur, éléments par nom
   const modele = MPDS.pdfPages.creer();          // pages affichées : [{ source, index, rotation }]
-  let miniatures = null, actions = null, annot = null, formulaire = null;   // annot : annotations (outils.js)
+  let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null;   // annot : annotations (outils.js)
   let page = 1, courante = null, zoom = 1, ajuste = true;   // page : position (1-based) ; courante : sa page du modèle
   let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
 
@@ -173,40 +172,16 @@
       const ouverture = ouvrir(fichiers[i], erreurs), mon = jetonOuverture;   // jeton de cette ouverture, pris avant tout await
       const ok = await ouverture;
       if (ok === null) continue;
-      if (ok) await ajouter(fichiers.slice(i + 1), erreurs, mon);
+      if (ok) await fusion.ajouter(fichiers.slice(i + 1), erreurs, mon);
       return;
     }
     message(erreurs.join(' '), true);   // aucun fichier lisible
   }
 
-  // Fusion : les pages d'autres PDF sont ajoutées à la fin, fichier après fichier dans l'ordre donné.
-  // File d'attente : deux ajouts rapprochés ne se mélangent pas ; le document visé est celui du moment du choix
-  // (un autre ouvert pendant l'attente ne reçoit rien). Un fichier refusé est nommé, les autres sont ajoutés.
-  let ajouts = Promise.resolve();
-  const ajouter = (fichiers, erreurs = [], mon = jetonOuverture) => {
-    const liste = [...(fichiers || [])];
-    return (ajouts = ajouts.then(() => ajouterTous(liste, mon, erreurs)).catch(messageErreur));
-  };
-  async function ajouterTous(fichiers, mon, erreurs) {
-    if (!modele.liste.length || mon !== jetonOuverture) return;
-    const noms = [];
-    let pages = 0;
-    for (const f of fichiers) {
-      message('Ajout de « ' + f.name + ' »…');
-      try {
-        const source = await lire(f);
-        if (mon !== jetonOuverture) { source.doc.destroy().catch(() => {}); return; }   // autre document ouvert entre-temps
-        modele.ajouter(source); formulaire.detecter(source);
-        pages += source.doc.numPages; noms.push(f.name);
-        rafraichir();
-      } catch (err) {
-        if (mon !== jetonOuverture) return;
-        erreurs.push(raison(err, f));
-      }
-    }
-    const bilan = noms.length ? [pages + (pages === 1 ? ' page ajoutée' : ' pages ajoutées') + ' depuis '
-      + (noms.length === 1 ? '« ' + noms[0] + ' »' : noms.length + ' fichiers') + '.'] : [];
-    message([...bilan, ...erreurs].join(' '), erreurs.length > 0);
+  // Page ou fichier ajouté ou déplacé : en mode fusion, il devient la page courante (la planche le garde à l'écran)
+  function suivre(p) {
+    if (fusion.actif) courante = p;
+    rafraichir({ rendre: fusion.actif });
   }
 
   // ---- Clavier : seulement si le module est affiché et hors champ de saisie ----
@@ -234,26 +209,33 @@
     racine.innerHTML = MPDS.pdfGabarit();    // gabarit statique (gabarit.js) : aucune donnée de fichier
     module = racine.querySelector('.pdf-module');
     q = {};
-    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif']) {
+    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif', 'fusion']) {
       q[n] = racine.querySelector('#pdf-' + n);
     }
     miniatures = MPDS.pdfMiniatures.creer({
       modele, conteneur: q.miniatures,
       aller: allerA,
-      deplacer: (p, vers) => { modele.deplacer(p, vers); rafraichir(); },
+      deplacer: (p, vers) => { modele.deplacer(p, vers); suivre(p); },
+      parLots: () => fusion.actif,
+      deplacerLot: (p, vers) => { modele.deplacerLot(p, vers); suivre(p); },
       surSelection: () => actions.maj(),
     });
     actions = MPDS.pdfActions.creer({
       modele, barre: q['barre-pages'], barreDoc: q['barre-doc'], modif: q.modif, courante: () => page, nom: () => q.nom.textContent,
-      rafraichir, message, ajouter,
+      rafraichir, message,
     });
     formulaire = MPDS.pdfFormulaire.creer({ modele, bandeau: q['bandeau-form'], message, majBarre, rafraichir });
     annot = MPDS.pdfOutils.creer({ modele, barre: q['barre-annot'], aller: allerA, majBarre, message });
+    fusion = MPDS.pdfFusion.creer({
+      modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonOuverture,
+      rafraichir: () => { if (modele.liste.length) rafraichir(); },
+      surAjout: (source, premiere) => { formulaire.detecter(source); suivre(premiere); },
+    });
     actions.maj();
     const choisir = () => q.fichier.click();
     q.ouvrir.addEventListener('click', choisir);
     q.vide.addEventListener('click', choisir);
-    q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; ouvrirTous(f); });
+    q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; if (f.length) fusion.remplacer(() => ouvrirTous(f)); });
     q.prec.addEventListener('click', () => allerA(page - 1));
     q.suiv.addEventListener('click', () => allerA(page + 1));
     q.num.addEventListener('change', () => allerA(q.num.value));
@@ -262,7 +244,7 @@
     q.largeur.addEventListener('click', () => { ajuste = true; afficher(); });
     MPDS.pdfMolette.brancher(q.scene, { zoomer: changerZoom, page: () => page, total: () => modele.liste.length, aller: allerA });
 
-    MPDS.pdfDepot.brancher(module, ouvrirTous);
+    MPDS.pdfDepot.brancher(module, fusion.deposer);
 
     document.addEventListener('keydown', surTouche);
     window.addEventListener('beforeunload', avantDepart);
@@ -287,7 +269,7 @@
 
   // Passerelle : options.avis affichés à l'ouverture ; options.nonEnregistre (créé en mémoire) : signalé à enregistrer
   async function surFichier(fichier, options = {}) {
-    const ok = await ouvrir(fichier);
+    const ok = await fusion.remplacer(() => ouvrir(fichier));
     if (!ok) return ok;
     if (options.nonEnregistre) { modele.marquerModifie(); actions.maj(); }
     if (options.avis && options.avis.length) message(options.avis.join(' '), true);

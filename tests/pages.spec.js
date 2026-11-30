@@ -40,12 +40,13 @@ const rotations = r => r.pages.map(p => p.rotation);
 
 test('actions désactivées sans document, activées avec', async ({ page }) => {
   await page.evaluate(() => { location.hash = '#/pdf'; });
-  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Monter la page', 'Descendre la page', 'Supprimer', 'Fusionner un PDF', 'Extraire la sélection', 'Enregistrer le PDF']) {
+  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Monter la page', 'Descendre la page', 'Supprimer', 'Extraire la sélection', 'Enregistrer le PDF']) {
     await expect(bouton(page, n), n).toBeDisabled();
   }
+  await expect(bouton(page, 'Fusionner des PDF')).toBeEnabled();            // le mode peut être activé d'abord
   await expect(page.locator('#pdf-modif')).toHaveText('');
   await ouvrirDoc(page, 'a.pdf', 3);
-  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Descendre la page', 'Supprimer', 'Fusionner un PDF', 'Enregistrer le PDF']) {
+  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Descendre la page', 'Supprimer', 'Fusionner des PDF', 'Enregistrer le PDF']) {
     await expect(bouton(page, n), n).toBeEnabled();
   }
   await expect(bouton(page, 'Monter la page')).toBeDisabled();          // page 1
@@ -127,12 +128,15 @@ test('réordonner : glisser-déposer des miniatures', async ({ page }) => {
 test('fusionner un à un : bouton à libellé visible dans l\'en-tête (téléphone compris), deux ajouts de suite', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await ouvrirDoc(page, 'a.pdf', 1, 'Alpha');
-  const fusionner = page.locator('.pdf-entete').getByRole('button', { name: 'Fusionner un PDF', exact: true });
-  await expect(fusionner).toHaveText('Fusionner un PDF');                   // libellé écrit, pas seulement un nom accessible
+  const fusionner = page.locator('.pdf-entete').getByRole('button', { name: 'Fusionner des PDF', exact: true });
+  await expect(fusionner).toHaveText('Fusionner des PDF');                  // libellé écrit, pas seulement un nom accessible
   await expect(fusionner).toBeInViewport({ ratio: 1 });                     // sans défiler
+  await fusionner.click();
+  const ajouter = bouton(page, 'Ajouter des PDF');
+  await expect(ajouter).toBeInViewport({ ratio: 1 });
   for (const [k, nom] of ['Beta', 'Gamma'].entries()) {
     const b = await page.evaluate(nom => Fab.pdf(nom, [[{ t: nom, x: 72, y: 700, taille: 48 }]]).arrayBuffer().then(ab => [...new Uint8Array(ab)]), nom);
-    const [choix] = await Promise.all([page.waitForEvent('filechooser'), fusionner.click()]);
+    const [choix] = await Promise.all([page.waitForEvent('filechooser'), ajouter.click()]);
     await choix.setFiles({ name: nom + '.pdf', mimeType: 'application/pdf', buffer: Buffer.from(b) });
     await expect(page.locator('.pdf-mini')).toHaveCount(k + 2);
   }
@@ -213,6 +217,171 @@ test('ajout en attente quand un autre document est ouvert : rien n\'arrive dans 
   });
   await expect(page.locator('#pdf-etat')).toContainText('depuis « fin.pdf »');
   expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Neuf 1', 'Neuf 2', 'Fin']);
+});
+
+// ---- Mode fusion (fusion.js) ----
+const modeFusion = page => bouton(page, 'Fusionner des PDF');
+// Dépose des PDF sur le module, un événement par groupe : [[['a.pdf', 2]], [['b.pdf', 1]]] → « a 1 », « a 2 », puis « b 1 »
+const deposer = (page, ...depots) => page.evaluate(depots => {
+  for (const specs of depots) {
+    const dt = new DataTransfer();
+    for (const [nom, n] of specs) {
+      dt.items.add(n ? Fab.pdf(nom, Array.from({ length: n }, (_, i) => [{ t: nom.replace('.pdf', '') + ' ' + (i + 1), x: 72, y: 700, taille: 48 }]))
+        : new File(['pas un pdf'], nom));
+    }
+    document.querySelector('.pdf-module').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }
+}, depots);
+// Les fichiers nommés « lent… » ne se lisent qu'au signal __lacher()
+const retenirLents = page => page.evaluate(() => {
+  const lireOctets = File.prototype.arrayBuffer, feu = new Promise(r => { window.__lacher = r; });
+  File.prototype.arrayBuffer = function () { return this.name.startsWith('lent') ? feu.then(() => lireOctets.call(this)) : lireOctets.call(this); };
+});
+const lots = page => page.locator('.pdf-lot').evaluateAll(l => l.map(e => e.querySelector('.pdf-lot-nom').textContent + ':' + e.querySelectorAll('.pdf-mini').length));
+
+test('mode fusion : PDF glissés à la chaîne sans attendre, document vide compris ; un fichier refusé ne bloque rien', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await expect(modeFusion(page)).toHaveAttribute('aria-pressed', 'false');
+  await modeFusion(page).click();                                           // possible sans document
+  await expect(modeFusion(page)).toHaveAttribute('aria-pressed', 'true');
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.accept(); });
+  await retenirLents(page);
+  // le premier s'ouvre encore quand les autres arrivent : aucun ne l'annule
+  await deposer(page, [['lent.pdf', 2]], [['faux.pdf', 0]], [['b.pdf', 1], ['c.pdf', 1]], [['d.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(5);
+  await expect(page.locator('#pdf-etat')).toContainText('1 page ajoutée depuis « d.pdf »');
+  expect(await lots(page)).toEqual(['lent.pdf:2', 'b.pdf:1', 'c.pdf:1', 'd.pdf:1']);
+  await expect(page.locator('#pdf-num')).toHaveValue('5');                  // le dernier ajouté est à l'écran
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['lent 1', 'lent 2', 'b 1', 'c 1', 'd 1']);
+  expect(dialogues).toEqual([]);
+
+  await modeFusion(page).click();                                           // mode coupé : glisser remplace, comme avant
+  await expect(modeFusion(page)).toHaveAttribute('aria-pressed', 'false');
+  await deposer(page, [['seul.pdf', 1]]);
+  await expect(page.locator('#pdf-nom')).toHaveText('seul.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+});
+
+test('mode fusion : activé pendant l\'ouverture d\'un document, le PDF glissé s\'y ajoute ; le premier illisible laisse la place', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]]);                                   // hors mode : ouverture en cours
+  await modeFusion(page).click();
+  await deposer(page, [['b.pdf', 1]]);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  expect(await lots(page)).toEqual(['lent.pdf:1', 'b.pdf:1']);
+
+  await modeFusion(page).click();
+  page.on('dialog', d => d.accept());                                       // fusion non enregistrée : on la quitte
+  await page.goto('about:blank');
+  await ouvrirApp(page);
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await deposer(page, [['faux.pdf', 0]], [['x.pdf', 1]], [['y.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await expect(page.locator('#pdf-nom')).toHaveText('x.pdf');
+});
+
+test('mode fusion : un document ouvert exprès annule les PDF encore en attente', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['attente.pdf', 1]]);
+  await page.evaluate(() => MPDS.envoyer(Fab.pdf('neuf.pdf', [[{ t: 'neuf 1', x: 72, y: 700, taille: 48 }]]), 'pdf'));
+  await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  await page.evaluate(() => __lacher());
+  await deposer(page, [['fin.pdf', 1]]);                                    // passe après ceux en attente
+  await expect(page.locator('#pdf-etat')).toContainText('depuis « fin.pdf »');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['neuf 1', 'fin 1']);
+});
+
+test('mode fusion : ordre des fichiers (flèches, titre glissé) et des pages, sur de petites miniatures', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 1000 });
+  await ouvrirDoc(page, 'a.pdf', 2, 'a');
+  const largeur = () => page.locator('.pdf-mini canvas').first().evaluate(e => e.getBoundingClientRect().width);
+  const avant = { mini: await largeur(), panneau: (await page.locator('.pdf-pages').boundingBox()).width };
+  await modeFusion(page).click();
+  await deposer(page, [['<b>.pdf', 3]], [['c.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(6);
+  expect(await lots(page)).toEqual(['a.pdf:2', '<b>.pdf:3', 'c.pdf:1']);    // nom de fichier écrit en texte
+  expect(await largeur()).toBeLessThan(avant.mini * 0.6);
+  expect((await page.locator('.pdf-pages').boundingBox()).width).toBeGreaterThan(avant.panneau * 2);
+  await expect(page.locator('#pdf-canvas')).toBeInViewport();               // l'aperçu reste à côté
+
+  // flèches : le fichier entier se déplace, le focus le suit (bout de liste : l'autre flèche)
+  await expect(bouton(page, 'Placer « a.pdf » avant')).toBeDisabled();
+  await expect(bouton(page, 'Placer « c.pdf » après')).toBeDisabled();
+  await bouton(page, 'Placer « a.pdf » après').focus();
+  await page.keyboard.press('Enter');
+  expect(await lots(page)).toEqual(['<b>.pdf:3', 'a.pdf:2', 'c.pdf:1']);
+  await expect(bouton(page, 'Placer « a.pdf » après')).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await lots(page)).toEqual(['<b>.pdf:3', 'c.pdf:1', 'a.pdf:2']);
+  await expect(bouton(page, 'Placer « a.pdf » avant')).toBeFocused();
+  await expect(page.locator('#pdf-num')).toHaveValue('5');                  // sa première page est affichée
+  await expect(page.getByRole('group', { name: 'Fichier 3 sur 3 : a.pdf', exact: true })).toBeVisible();
+
+  // titre glissé sur un autre fichier : il prend sa place, dans les deux sens, même lâché sur une miniature
+  const titre = n => page.locator('.pdf-lot-nom').nth(n);
+  await titre(2).dragTo(mini(page, 2));
+  expect(await lots(page)).toEqual(['a.pdf:2', '<b>.pdf:3', 'c.pdf:1']);
+  await titre(0).dragTo(titre(1));
+  expect(await lots(page)).toEqual(['<b>.pdf:3', 'a.pdf:2', 'c.pdf:1']);
+  await expect(page.locator('.pdf-cible, .pdf-glisse')).toHaveCount(0);
+
+  // page glissée chez un autre fichier : elle le coupe en deux lots, chacun déplaçable
+  await mini(page, 6).dragTo(mini(page, 2));
+  expect(await lots(page)).toEqual(['<b>.pdf:1', 'c.pdf:1', '<b>.pdf:2', 'a.pdf:2']);
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['<b> 1', 'c 1', '<b> 2', '<b> 3', 'a 1', 'a 2']);
+  await bouton(page, 'Placer « c.pdf » avant').click();                     // les deux moitiés se rejoignent
+  expect(await lots(page)).toEqual(['c.pdf:1', '<b>.pdf:3', 'a.pdf:2']);
+  await expect(page.locator('#pdf-modif')).toHaveText('● Modifications non enregistrées');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['c 1', '<b> 1', '<b> 2', '<b> 3', 'a 1', 'a 2']);
+
+  await modeFusion(page).click();                                           // retour au panneau habituel, ordre gardé
+  await expect(page.locator('.pdf-lot')).toHaveCount(0);
+  await expect(page.locator('.pdf-mini')).toHaveCount(6);
+  expect(await largeur()).toBe(avant.mini);
+  await expect(bouton(page, 'Ajouter des PDF')).toBeHidden();
+});
+
+test('mode fusion : un fichier glissé après un déplacement interrompu est ajouté, pas pris pour ce déplacement', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 1, 'a');
+  await modeFusion(page).click();
+  await deposer(page, [['b.pdf', 1]]);
+  await expect(page.locator('.pdf-lot')).toHaveCount(2);
+  await page.evaluate(() => {   // dragstart sans dragend, puis un fichier lâché sur l'autre lot
+    document.querySelector('.pdf-lot-tete').dispatchEvent(new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true }));
+    const dt = new DataTransfer();
+    dt.items.add(Fab.pdf('c.pdf', [[{ t: 'c 1', x: 72, y: 700, taille: 48 }]]));
+    document.querySelectorAll('.pdf-lot')[1].dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('.pdf-lot')).toHaveCount(3);
+  expect(await lots(page)).toEqual(['a.pdf:1', 'b.pdf:1', 'c.pdf:1']);
+});
+
+test('mode fusion sur téléphone : planche avant le document, dans sa propre zone de défilement', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await ouvrirDoc(page, 'a.pdf', 40, 'a');
+  await modeFusion(page).click();
+  await deposer(page, [['b.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(41);
+  const m = await page.evaluate(() => {
+    const p = document.getElementById('pdf-miniatures');
+    return { pages: document.querySelector('.pdf-pages').getBoundingClientRect().top, scene: document.getElementById('pdf-scene').getBoundingClientRect().top,
+      haut: p.clientHeight, contenu: p.scrollHeight, ecran: innerHeight, deborde: document.documentElement.scrollWidth - innerWidth, debordePanneau: p.scrollWidth - p.clientWidth };
+  });
+  expect(m.pages).toBeLessThan(m.scene);
+  expect(m.haut).toBeLessThanOrEqual(m.ecran * 0.6 + 1);                    // toutes les miniatures ne sont pas dessinées d'un coup
+  expect(m.contenu).toBeGreaterThan(m.haut);
+  expect(m.deborde).toBeLessThanOrEqual(0);
+  expect(m.debordePanneau).toBeLessThanOrEqual(0);
+  await bouton(page, 'Placer « b.pdf » avant').click();                     // sans glisser
+  expect(await lots(page)).toEqual(['b.pdf:1', 'a.pdf:40']);
 });
 
 test('extraire : seulement les pages cochées, dans l\'ordre affiché ; le document n\'est pas modifié', async ({ page }) => {

@@ -18,6 +18,15 @@
       for (const s of sources) s.doc.destroy().catch(() => {});
       sources.length = 0; liste.length = 0; selection.clear(); termes.clear(); modifie = false;
     };
+    // Lots : suites de pages voisines d'un même fichier (un fichier coupé par une page d'un autre fait deux lots)
+    const lots = () => {
+      const r = [];
+      for (const p of liste) {
+        const dernier = r[r.length - 1];
+        if (dernier && dernier[0].source === p.source) dernier.push(p); else r.push([p]);
+      }
+      return r;
+    };
     const ajouter = source => {
       sources.push(source);
       for (let i = 0; i < source.doc.numPages; i++) liste.push({ source, index: i, rotation: 0, annots: [] });
@@ -50,6 +59,15 @@
         const de = liste.indexOf(page), a = Math.min(liste.length - 1, Math.max(0, vers));
         if (de < 0 || de === a) return;
         liste.splice(de, 1); liste.splice(a, 0, page);
+        toucher();
+      },
+      lots,
+      // Place le lot de cette page au rang `vers` (0-based, borné) parmi les lots
+      deplacerLot(page, vers) {
+        const l = lots(), de = l.findIndex(lot => lot.includes(page)), a = Math.min(l.length - 1, Math.max(0, vers));
+        if (de < 0 || de === a) return;
+        l.splice(a, 0, ...l.splice(de, 1));
+        l.flat().forEach((p, i) => { liste[i] = p; });
         toucher();
       },
       cocher(page, oui) { if (oui) selection.add(page); else selection.delete(page); },
