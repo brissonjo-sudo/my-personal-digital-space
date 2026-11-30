@@ -1,4 +1,4 @@
-// Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, ajouter un PDF,
+// Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, fusionner un PDF,
 // extraire la sélection, enregistrer. Dépend de pages.js (modèle) et export.js. Publie
 // MPDS.pdfActions.creer(ctx).
 //   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur), ajouter(fichiers) }
@@ -8,8 +8,9 @@
   const BOUTONS = [
     ['gauche', 'Pivoter à gauche', 'pivoter-gauche', 'pages'], ['droite', 'Pivoter à droite', 'pivoter-droite', 'pages'],
     ['monter', 'Monter la page', 'monter', 'pages'], ['descendre', 'Descendre la page', 'descendre', 'pages'],
-    ['supprimer', 'Supprimer', 'supprimer', 'pages'], ['ajouter', 'Ajouter un PDF', 'ajouter', 'pages'],
-    ['extraire', 'Extraire la sélection', 'extraire', 'pages'],
+    ['supprimer', 'Supprimer', 'supprimer', 'pages'], ['extraire', 'Extraire la sélection', 'extraire', 'pages'],
+    // à côté d'« Ouvrir un PDF », qui remplace le document : la fusion un à un doit se voir
+    ['ajouter', 'Fusionner un PDF', 'ajouter', 'doc'],
     ['compresser', 'Compresser', 'compresser', 'doc'],
     ['markdown', 'Convertir en Markdown', 'markdown', 'doc'],
     ['enregistrer', 'Enregistrer le PDF', 'enregistrer', 'doc', 'pdf-btn-primaire'],
@@ -27,6 +28,7 @@
       else el.append(' ' + libelle);
       b[cle] = el; (zone === 'pages' ? barre : barreDoc).append(el);
     }
+    b.ajouter.title = 'Ajoute les pages d\'un ou plusieurs PDF à la fin du document ouvert';
     const fichier = document.createElement('input');
     fichier.type = 'file'; fichier.id = 'pdf-ajout'; fichier.accept = '.pdf,application/pdf'; fichier.multiple = true; fichier.hidden = true;
     barre.append(fichier);

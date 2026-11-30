@@ -119,7 +119,10 @@
   .pdf-mini canvas { width: 4.5rem; }
   .pdf-scene { min-height: 24rem; }
   /* En-tête et outils resserrés : séparateurs retirés, boutons à libellé moins larges */
-  .pdf-entete { padding-top: .5rem; padding-bottom: .5rem; gap: .5rem .75rem; }
+  .pdf-entete { padding-top: .5rem; padding-bottom: .5rem; gap: .5rem .35rem; }
+  /* Navigation et actions à la suite, sans ligne à moitié vide après « Ajuster à la largeur » */
+  .pdf-doc { flex-basis: 100%; }
+  .pdf-outils, .pdf-entete-actions { display: contents; }
   .pdf-entete .pdf-sep, .pdf-barre-annot .pdf-sep { display: none; }
   .pdf-entete .pdf-btn:not(.pdf-btn-icone), .pdf-barre-annot .pdf-btn:not(.pdf-btn-icone) { padding: .3rem .55rem; }
   .pdf-barre-annot { padding-top: .35rem; padding-bottom: .35rem; }

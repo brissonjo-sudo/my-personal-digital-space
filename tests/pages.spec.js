@@ -40,12 +40,12 @@ const rotations = r => r.pages.map(p => p.rotation);
 
 test('actions désactivées sans document, activées avec', async ({ page }) => {
   await page.evaluate(() => { location.hash = '#/pdf'; });
-  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Monter la page', 'Descendre la page', 'Supprimer', 'Ajouter un PDF', 'Extraire la sélection', 'Enregistrer le PDF']) {
+  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Monter la page', 'Descendre la page', 'Supprimer', 'Fusionner un PDF', 'Extraire la sélection', 'Enregistrer le PDF']) {
     await expect(bouton(page, n), n).toBeDisabled();
   }
   await expect(page.locator('#pdf-modif')).toHaveText('');
   await ouvrirDoc(page, 'a.pdf', 3);
-  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Descendre la page', 'Supprimer', 'Ajouter un PDF', 'Enregistrer le PDF']) {
+  for (const n of ['Pivoter à gauche', 'Pivoter à droite', 'Descendre la page', 'Supprimer', 'Fusionner un PDF', 'Enregistrer le PDF']) {
     await expect(bouton(page, n), n).toBeEnabled();
   }
   await expect(bouton(page, 'Monter la page')).toBeDisabled();          // page 1
@@ -124,7 +124,22 @@ test('réordonner : glisser-déposer des miniatures', async ({ page }) => {
   expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Page 1', 'Page 2', 'Page 3']);
 });
 
-test('fusionner : « Ajouter un PDF » ajoute les pages à la fin', async ({ page }) => {
+test('fusionner un à un : bouton à libellé visible dans l\'en-tête (téléphone compris), deux ajouts de suite', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await ouvrirDoc(page, 'a.pdf', 1, 'Alpha');
+  const fusionner = page.locator('.pdf-entete').getByRole('button', { name: 'Fusionner un PDF', exact: true });
+  await expect(fusionner).toHaveText('Fusionner un PDF');                   // libellé écrit, pas seulement un nom accessible
+  await expect(fusionner).toBeInViewport({ ratio: 1 });                     // sans défiler
+  for (const [k, nom] of ['Beta', 'Gamma'].entries()) {
+    const b = await page.evaluate(nom => Fab.pdf(nom, [[{ t: nom, x: 72, y: 700, taille: 48 }]]).arrayBuffer().then(ab => [...new Uint8Array(ab)]), nom);
+    const [choix] = await Promise.all([page.waitForEvent('filechooser'), fusionner.click()]);
+    await choix.setFiles({ name: nom + '.pdf', mimeType: 'application/pdf', buffer: Buffer.from(b) });
+    await expect(page.locator('.pdf-mini')).toHaveCount(k + 2);
+  }
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Alpha 1', 'Beta', 'Gamma']);
+});
+
+test('fusionner : les pages ajoutées vont à la fin, un fichier refusé laisse le document intact', async ({ page }) => {
   await ouvrirDoc(page, 'a.pdf', 2, 'Alpha');
   const b = await page.evaluate(() => Fab.pdf('b.pdf', [[{ t: 'Beta 1', x: 72, y: 700, taille: 48 }], [{ t: 'Beta 2', x: 72, y: 700, taille: 48 }], [{ t: 'Beta 3', x: 72, y: 700, taille: 48 }]]).arrayBuffer().then(ab => [...new Uint8Array(ab)]));
   await page.locator('#pdf-ajout').setInputFiles({ name: 'b.pdf', mimeType: 'application/pdf', buffer: Buffer.from(b) });

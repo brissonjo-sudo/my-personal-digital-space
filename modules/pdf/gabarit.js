@@ -44,7 +44,7 @@
     <button type="button" class="pdf-vide" id="pdf-vide">
       ${i('pdf', 40)}
       <span class="pdf-vide-titre">Ouvrir un PDF</span>
-      <span>Cliquez ici ou glissez un ou plusieurs PDF sur cette page (plusieurs sont réunis en un seul document). Rien ne quitte votre appareil.</span>
+      <span>Cliquez ici ou glissez un ou plusieurs PDF sur cette page (plusieurs sont réunis en un seul document). Pour en ajouter ensuite un par un : «&nbsp;Fusionner un PDF&nbsp;», en haut. Rien ne quitte votre appareil.</span>
     </button>
     <div class="pdf-scene" id="pdf-scene" tabindex="0" aria-label="Page du document"></div>
   </div>

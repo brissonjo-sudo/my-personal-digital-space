@@ -11,7 +11,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | 📝 **Convertir** : documents bureautiques → Markdown | ✅ disponible |
 | 📝 **Convertir** : Markdown → Word (`.docx`) ou PDF (impression), aperçu mis en forme | ✅ disponible |
 | 📑 **PDF** : visionneuse (pages, miniatures, zoom) | ✅ disponible |
-| 📑 **PDF** : gérer les pages (pivoter, supprimer, réordonner, fusionner plusieurs PDF d'un coup, extraire, enregistrer) | ✅ disponible |
+| 📑 **PDF** : gérer les pages (pivoter, supprimer, réordonner, fusionner des PDF, d'un coup ou un par un (« Fusionner un PDF »), extraire, enregistrer) | ✅ disponible |
 | 📑 **PDF** : annoter (surligneur, texte, dessin, gomme, annuler/rétablir), figé dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : signer (dessin ou image au fond retiré ; enregistrable sur l'appareil, chiffrée par une phrase secrète) et tamponner (10 tampons), figés dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : caviarder (zones tracées à la main, posées par recherche d'un mot ou sur les données personnelles repérées : e-mail, téléphone, NIR, IBAN, plaque ; la page caviardée devient une image : le texte masqué n'existe plus dans le fichier) | ✅ disponible |
