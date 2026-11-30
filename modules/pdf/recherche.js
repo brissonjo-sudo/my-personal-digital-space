@@ -102,22 +102,25 @@
   const sansAccent = s => s.normalize('NFKD').replace(/\p{M}/gu, '');
   const carDonnee = (c, avant) => (/\s/u.test(c) ? (avant && !avant.endsWith(' ') ? ' ' : '') : sansAccent(c));
 
-  // Données personnelles de la page (texte et annotations) → { zones, n, trouvees: [{ type, valeur }], sansTexte }
+  // Données personnelles de la page (texte et annotations) → { zones, n, trouvees: [{ type, valeur }], douteux, sansTexte }
+  // douteux : nombre de numéros en forme de NIR à clé fausse, signalés mais sans zone
   async function chercherDonnees(p) {
-    const { texte, zones: plage } = await lirePage(p, carDonnee, true), zones = [], trouvees = [];
-    for (const d of MPDS.pdfDonneesPerso.trouver(texte)) {
+    const { texte, zones: plage } = await lirePage(p, carDonnee, true), zones = [], trouvees = [], dp = MPDS.pdfDonneesPerso;
+    let douteux = dp.douteux(texte).length;
+    for (const d of dp.trouver(texte)) {
       zones.push(...plage(d.debut, d.fin));
       trouvees.push({ type: d.type, valeur: texte.slice(d.debut, d.fin) });
     }
     for (const a of await p.getAnnotations()) {
       if (!a.rect) continue;
       // url et unsafeUrl répètent souvent la même adresse : chaque texte compté une fois
-      const t = sansAccent([...new Set(textesAnnot(a))].join(' ')).replace(/\s+/gu, ' '), r = MPDS.pdfDonneesPerso.trouver(t);
+      const t = sansAccent([...new Set(textesAnnot(a))].join(' ')).replace(/\s+/gu, ' '), r = dp.trouver(t);
+      douteux += dp.douteux(t).length;
       if (!r.length) continue;
       zones.push(zoneRect(a.rect));
       for (const d of r) trouvees.push({ type: d.type, valeur: t.slice(d.debut, d.fin) });
     }
-    return { zones, n: trouvees.length, trouvees, sansTexte: !texte.trim() };
+    return { zones, n: trouvees.length, trouvees, douteux, sansTexte: !texte.trim() };
   }
 
   // Fichier exporté relu par PDF.js. pages : [{ trame, sansTexte }] dans l'ordre du fichier.

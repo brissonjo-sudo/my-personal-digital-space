@@ -337,6 +337,7 @@ test('données personnelles : e-mail, téléphones, NIR, IBAN, plaque repérés 
   await page.getByRole('button', { name: 'Rechercher et caviarder' }).click();
   await page.getByRole('button', { name: 'Repérer les données personnelles' }).click();
   await expect(page.locator('#pdf-cav-resultat')).toHaveText('Données personnelles repérées : 2 e-mails, 4 téléphones, 2 NIR, 1 IBAN, 1 plaque, pages 1, 2.'
+    + ' À vérifier : 1 numéro en forme de NIR à clé invalide, page 4, non caviardé.'   // la référence piège : signalée, pas noircie
     + ' Les noms, adresses et organisations ne sont pas repérés : relisez le document.'
     + ' Attention, page 3 sans texte (image ou scan) : la recherche n\'y voit rien, caviardez à la main.');
   await page.getByRole('button', { name: 'Caviarder les 10 données' }).click();
@@ -379,6 +380,9 @@ test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchemen
         voir('01.02.2024 01/02/2024 0612 345 678 9 1 234,56'),
       ],
       lent: Math.max(...lent),
+      // clé fausse, mois plausible : signalé ; mois 00 ou 13 : rien ; un NIR valide n'est pas signalé
+      douteux: ['1850578006084 92', '2 69 05 2B 012 345 37', '1850078006084 92', '1851378006084 92', '1850578006084 91 x 2691378006084 92']
+        .map(t => MPDS.pdfDonneesPerso.douteux(t).map(d => t.slice(d.debut, d.fin))),
     };
   });
   expect(r.cas).toEqual([
@@ -389,5 +393,6 @@ test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchemen
     ['plaque:AB-123-CD', 'plaque:AB123CD', 'plaque:AB 123 CD'],
     [],
   ]);
+  expect(r.douteux).toEqual([['1850578006084 92'], ['2 69 05 2B 012 345 37'], [], [], []]);
   expect(r.lent).toBeLessThan(1000);
 });
