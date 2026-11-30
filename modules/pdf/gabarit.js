@@ -38,13 +38,18 @@
       <div class="pdf-pages-tete">
         <h2>Pages</h2>
         <div class="pdf-pages-actions" id="pdf-barre-pages" role="toolbar" aria-label="Actions sur les pages"></div>
+        <div class="pdf-fusion" id="pdf-fusion" hidden>
+          <button type="button" class="pdf-btn" id="pdf-fusion-ajouter">${i('ajouter')} Ajouter des PDF</button>
+          <input type="file" id="pdf-ajout" accept=".pdf,application/pdf" multiple hidden>
+          <p>Chaque PDF glissé sur cet écran s'ajoute à la fin. Ordre : glissez un titre de fichier ou une page, ou utilisez les flèches.</p>
+        </div>
       </div>
       <nav class="pdf-miniatures" id="pdf-miniatures" aria-label="Pages du document"></nav>
     </aside>
     <button type="button" class="pdf-vide" id="pdf-vide">
       ${i('pdf', 40)}
       <span class="pdf-vide-titre">Ouvrir un PDF</span>
-      <span>Cliquez ici ou glissez un ou plusieurs PDF sur cette page (plusieurs sont réunis en un seul document). Rien ne quitte votre appareil.</span>
+      <span>Cliquez ici ou glissez un ou plusieurs PDF sur cette page (plusieurs sont réunis en un seul document). Pour les ajouter à la chaîne et choisir leur ordre : «&nbsp;Fusionner des PDF&nbsp;», en haut. Rien ne quitte votre appareil.</span>
     </button>
     <div class="pdf-scene" id="pdf-scene" tabindex="0" aria-label="Page du document"></div>
   </div>

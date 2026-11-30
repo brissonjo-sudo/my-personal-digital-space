@@ -59,6 +59,7 @@ const PRECACHE = [
   './modules/pdf/gabarit.js',
   './modules/pdf/molette.js',
   './modules/pdf/depot.js',
+  './modules/pdf/fusion.js',
   './modules/pdf/visionneuse.js',
   './modules/images/images.css',
   './modules/images/metadonnees.js',
