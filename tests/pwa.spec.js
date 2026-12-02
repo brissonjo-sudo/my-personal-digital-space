@@ -61,20 +61,51 @@ test('une page d\'erreur visitée ne remplace pas l\'application hors-ligne', as
   await expect(page.locator('#zone-depot')).toBeVisible();
 });
 
-// L'ancien outil (même origine github.io) purge à son activation les caches qui ne sont pas les siens
+// L'ancien outil (même origine github.io) purge à son activation les caches qui ne sont pas les siens.
+// Fichiers qui doivent revenir dans notre cache, dont ceux qu'aucun chargement de page ne demande (worker, pdf-lib, marked)
+const RECONSTITUES = ['mammoth.browser.min.js', 'pdf.min.js', 'pdf.worker.min.js', 'xlsx.full.min.js', 'pdf-lib.min.js', 'marked.umd.js', 'icone.svg', 'manifest.webmanifest'];
+// (expect.poll : un prédicat async de waitForFunction est vu « vrai » aussitôt, sans attendre la promesse)
+const reconstitue = page => expect.poll(() => page.evaluate(async ([c, fichiers]) => {
+  const u = (await (await caches.open(c)).keys()).map(r => r.url);
+  return fichiers.every(f => u.some(x => x.endsWith(f)));
+}, [CACHE, RECONSTITUES]), { timeout: 15_000 }).toBe(true);
+
+// Hors ligne : les bibliothèques se chargent et un PDF s'ouvre (worker PDF.js compris)
+async function horsLigneOuvrePdf(page, context) {
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => window.pdfjsLib && window.XLSX && window.mammoth && typeof MPDS !== 'undefined');
+  await page.evaluate(() => MPDS.envoyer(Fab.pdf('purge.pdf', [[{ t: 'Apres purge', x: 72, y: 700 }]]), 'pdf'));
+  await expect(page.locator('#pdf-canvas')).toBeVisible();
+}
+
 test('hors-ligne reconstruit après une purge de tous les caches', async ({ page, context }) => {
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await reconstitue(page);   // précache de départ complet
   await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
-  await page.reload();   // en ligne : le SW doit remettre en cache libs, icône et manifeste
-  await page.waitForFunction(async c => {
-    const u = (await (await caches.open(c)).keys()).map(r => r.url);
-    return ['mammoth.browser.min.js', 'pdf.min.js', 'xlsx.full.min.js', 'icone.svg'].every(f => u.some(x => x.endsWith(f)));
-  }, CACHE);
+  await page.reload();   // en ligne : le SW doit tout remettre en cache
+  await reconstitue(page);
+  await horsLigneOuvrePdf(page, context);
+});
 
-  await context.setOffline(true);
+test('hors-ligne reconstruit même si le cache de l\'ancien outil contient les mêmes bibliothèques', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await reconstitue(page);
+  await page.evaluate(async c => {   // l'ancien outil précache les mêmes URL de CDN dans son propre cache
+    const nous = await caches.open(c), eux = await caches.open('conv-md-v2');
+    for (const req of await nous.keys()) if (/\/(__libs__|__sheetjs__)\//.test(req.url)) await eux.put(req, await nous.match(req));
+    await caches.delete(c);
+  }, CACHE);
+  // en ligne, sans recharger la page : « cache d'abord » ne doit pas se contenter du cache de l'autre outil
+  const lib = await page.evaluate(async () => (await (await caches.open('conv-md-v2')).keys()).map(r => r.url).find(u => u.endsWith('pdf.min.js')));
+  await page.evaluate(u => fetch(u), lib);
+  await expect.poll(() => page.evaluate(async ([c, u]) => !!(await (await caches.open(c)).match(u)), [CACHE, lib]), { timeout: 10_000 }).toBe(true);
   await page.reload();
-  await page.waitForFunction(() => window.pdfjsLib && window.XLSX && window.mammoth);
+  await reconstitue(page);
+  await page.evaluate(() => caches.delete('conv-md-v2'));   // l'ancien outil change de version
+  await horsLigneOuvrePdf(page, context);
 });
 
 test('un changement de VERSION garde les fichiers mis en cache au premier usage (OCR, HEIC…)', async ({ page, context }) => {
