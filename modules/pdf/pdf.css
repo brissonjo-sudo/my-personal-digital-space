@@ -213,10 +213,12 @@
 .pdf-texte[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 .pdf-texte[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 .pdf-texte[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
-.pdf-liens { position: absolute; inset: 0; pointer-events: none; }
+/* Liens : jamais sous le pointeur (lecture.js suit le clic) ; masqués hors de l'outil Sélection, donc aussi hors du clavier */
+.pdf-liens { position: absolute; inset: 0; pointer-events: none; visibility: hidden; }
+.pdf-calque[data-outil="sel"] ~ .pdf-liens { visibility: visible; }
 .pdf-lien { position: absolute; display: block; margin: 0; padding: 0; background: none; border: 0; border-radius: 2px; }
-.pdf-calque[data-outil="sel"] ~ .pdf-liens .pdf-lien { pointer-events: auto; cursor: pointer; }
-.pdf-lien:is(:hover, :focus-visible) { background: rgb(37 99 235 / .12); outline: 2px solid var(--accent-fort); }
+.pdf-sur-lien, .pdf-sur-lien .pdf-texte :is(span, br) { cursor: pointer; }
+.pdf-lien:is(.pdf-lien-survol, :focus-visible) { background: rgb(37 99 235 / .12); outline: 2px solid var(--accent-fort); }
 .pdf-contour { fill: none; stroke: var(--page-accent); stroke-width: 1.5; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .pdf-apercu { pointer-events: none; }
 .pdf-saisie {
