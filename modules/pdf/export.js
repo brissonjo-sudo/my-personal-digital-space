@@ -48,18 +48,25 @@
   // (/Dest, /A), un widget (/P, /Parent) ou un article (/B) des pages gardées pointe vers elle.
   // On retire donc des pages gardées (dans la copie lue, jetée ensuite) toute entrée qui atteint une
   // page non gardée ou l'arbre des pages. Les liens vers les pages gardées restent (voir la copie).
-  function isoler(lecteur, gardees) {
+  function isoler(lecteur, gardees, caviarde, avis, nom) {
     const { PDFDict, PDFArray, PDFRef, PDFName, PDFStream } = PDFLib, ctx = lecteur.context;
-    const garde = new Set(gardees.map(i => lecteur.getPage(i).ref));
-    const TYPE = PDFName.of('Type'), INTERDITS = ['/Page', '/Pages', '/Catalog'];
-    // vrai si `v` mène à une page non gardée, à l'arbre des pages ou au catalogue (parcours en
-    // profondeur, sans descendre dans les pages gardées : elles sont nettoyées elles aussi)
+    const garde = new Map(gardees.map(i => [lecteur.getPage(i).ref, i]));   // page → numéro (base 0) dans la source
+    const TYPE = PDFName.of('Type'), SUBTYPE = PDFName.of('Subtype'), RECT = PDFName.of('Rect'), INTERDITS = ['/Page', '/Pages', '/Catalog'];
+    // annotations des pages gardées (références)
+    const sur = new Set();
+    for (const ref of garde.keys()) { const a = ctx.lookup(ref).lookup(PDFName.of('Annots')); if (a instanceof PDFArray) a.asArray().forEach(x => sur.add(x)); }
+    const estAnnot = o => o.get(TYPE) === PDFName.of('Annot') || (o.has(SUBTYPE) && o.has(RECT));
+    // vrai si `v` mène à une page non gardée, à l'arbre des pages, au catalogue ou à une annotation qui n'est sur aucune
+    // page gardée (/IRT, /Popup, /Parent, action /Hide… : ces annotations peuvent n'avoir pas de /P) ; parcours en
+    // profondeur, sans descendre dans les pages ni les annotations gardées : elles sont nettoyées elles aussi
     const atteint = (v, vus = new Set()) => {
       if (v instanceof PDFRef) {
         if (vus.has(v)) return false;
         vus.add(v);
+        if (sur.has(v)) return false;
         const o = ctx.lookup(v), t = o instanceof PDFDict && o.get(TYPE), n = t && t.toString();
         if (INTERDITS.includes(n)) return !(n === '/Page' && garde.has(v));
+        if (o instanceof PDFDict && estAnnot(o)) return true;
         return atteint(o, vus);
       }
       if (v instanceof PDFStream) return atteint(v.dict, vus);
@@ -69,65 +76,23 @@
     };
     const nettoyer = (d, sauf) => { for (const [k, x] of [...d.entries()]) if (!sauf.includes(k.toString()) && atteint(x)) d.delete(k); };
 
-    // /Resources (héritées du nœud /Pages ou partagées par référence : jamais touchées par `atteint`) : la page
-    // gardée reçoit un dictionnaire neuf où chaque sous-dictionnaire ne garde que les noms cités dans ses flux de
-    // contenu, et dans ceux des formulaires sans /Resources propres (qui lisent celles de la page). Garder trop est
-    // sans danger, retirer trop casserait l'affichage : tout jeton /Nom du flux compte. Flux illisible : rien n'est filtré.
-    // shortcut : une police Type3 sans /Resources lit aussi celles de la page ; ses noms ne sont pas suivis, à faire si le cas se présente
-    const SOUS = ['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'], RES = PDFName.of('Resources');
-    const nom = s => String(s).replace(/#([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
-    const jetons = s => {
-      try {
-        const o = s.getUnencodedContents ? s.getUnencodedContents() : PDFLib.decodePDFRawStream(s).decode();
-        return new TextDecoder('latin1').decode(o).match(/\/[^\s\/\[\]()<>{}%]+/g) || [];
-      } catch { return null; }
-    };
-    const filtrerRessources = page => {
-      const res = page.Resources();
-      if (!res) return;
-      const xo = res.lookup(PDFName.of('XObject')), c = ctx.lookup(page.get(PDFName.of('Contents')));
-      const utiles = new Set(), vus = new Set();
-      let lisible = true;
-      const lire = s => { const t = jetons(s); if (t) t.forEach(j => utiles.add(nom(j))); else lisible = false; };
-      (c instanceof PDFArray ? c.asArray().map(x => ctx.lookup(x)) : [c]).filter(s => s instanceof PDFStream).forEach(lire);
-      for (let change = lisible; change;) {
-        change = false;
-        if (xo instanceof PDFDict) for (const [k, v] of xo.entries()) {
-          const o = ctx.lookup(v);
-          if (utiles.has(nom(k)) && o instanceof PDFStream && !vus.has(o) && String(o.dict.get(PDFName.of('Subtype'))) === '/Form' && !o.dict.has(RES)) {
-            vus.add(o); lire(o); change = lisible;
-          }
-        }
-      }
-      if (!lisible) return;
-      const neuf = PDFDict.withContext(ctx);
-      for (const [k, v] of res.entries()) {
-        const s = SOUS.includes(nom(k).slice(1)) ? ctx.lookup(v) : null;
-        if (!(s instanceof PDFDict)) { neuf.set(k, v); continue; }
-        const d = PDFDict.withContext(ctx);
-        for (const [n, x] of s.entries()) if (utiles.has(nom(n))) d.set(n, x);
-        neuf.set(k, d);
-      }
-      page.set(RES, neuf);
-    };
-
-    // Annotations des pages gardées : /IRT, /Popup et /Parent (sans /P, `atteint` ne remonte pas à la page retirée)
-    // vers une annotation qui n'est sur aucune page gardée sont retirés ; un /Parent vers un champ (sans /Subtype) reste
-    const sur = new Set();
-    for (const ref of garde) { const a = ctx.lookup(ref).lookup(PDFName.of('Annots')); if (a instanceof PDFArray) a.asArray().forEach(x => sur.add(x)); }
-    const LIENS = ['IRT', 'Popup', 'Parent'].map(k => PDFName.of(k)), SUBTYPE = PDFName.of('Subtype');
-    for (const ref of garde) {
+    const faits = new Set();
+    for (const [ref, i] of garde) {
       const page = ctx.lookup(ref), annots = page.lookup(PDFName.of('Annots'));
       if (annots instanceof PDFArray) for (const a of annots.asArray()) {
         const d = ctx.lookup(a);
-        if (!(d instanceof PDFDict)) continue;
-        nettoyer(d, ['/Subtype', '/Rect']);
-        for (const k of LIENS) {
-          const v = d.get(k), cible = v && ctx.lookup(v);
-          if (cible instanceof PDFDict && cible.has(SUBTYPE) && !sur.has(v)) d.delete(k);
-        }
+        if (d instanceof PDFDict) nettoyer(d, ['/Subtype', '/Rect']);
       }
-      filtrerRessources(page);
+      try { MPDS.pdfRessources.filtrerPage(ctx, page, faits); }   // ressources : copies filtrées (ressources.js)
+      catch (err) {
+        if (!(err instanceof MPDS.pdfRessources.Illisible)) throw err;
+        const n = i + 1;
+        if (caviarde) throw new Error('Caviardage impossible à garantir : le contenu de la page ' + n + ' de « ' + nom + ' » ne peut pas être lu (' + err.message + '). Export refusé.');
+        avis.push('Page ' + n + ' de « ' + nom + ' » : son contenu ne peut pas être lu, ses ressources sont gardées en entier (des images d\'autres pages peuvent rester dans le fichier).');
+      }
+      page.delete(PDFName.of('B'));   // perles d'articles : les fils ne sont pas recopiés, et une perle sans /P tire la page retirée
+      // métadonnées propres à la page : orphelines après coup, mais pdf-lib écrit tous les objets du contexte
+      if (caviarde) for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) page.delete(PDFName.of(cle));
       nettoyer(page, ['/Parent', '/Annots', '/Contents', '/Resources']);   // /Parent : retiré par copyPages lui-même
     }
   }
@@ -190,9 +155,10 @@
       } catch (err) {
         throw new Error('« ' + src.nom + ' » ne peut pas être relu pour l\'export (' + err.message + ').');
       }
-      MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier);   // formulaire rempli puis aplati
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
-      isoler(lecteur, miennes.map(p => p.index));
+      const gardees = miennes.map(p => p.index);
+      MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees);   // formulaire rempli puis aplati
+      isoler(lecteur, gardees, caviarde, avis, src.nom);
       const cat = lecteur.catalog;
       if (cat.has(PDFName.of('Outlines'))) perdus.add('les signets');
       if (cat.has(PDFName.of('StructTreeRoot'))) perdus.add("le balisage d'accessibilité");
@@ -214,9 +180,14 @@
       const c = copies.get(p);
       const r = c.getRotation().angle, base = r % 90 ? 0 : r;   // /Rotate invalide : ignoré, comme PDF.js l'affiche
       c.setRotation(degrees((((base + p.rotation) % 360) + 360) % 360));
-      if (caviarde) for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) c.node.delete(PDFName.of(cle));   // métadonnées propres à la page
       sortie.addPage(c);
       await aplatir(sortie, c, p.annots || [], polices);
+    }
+    // Garde-fou indépendant du filtrage : aucune image du fichier que le contenu d'une page n'atteigne (ressources.js)
+    if (caviarde) {
+      await sortie.flush();   // les images incorporées à l'instant (signature, tampon) existent dans le contexte
+      const orphelines = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());
+      if (orphelines) throw new Error('Caviardage impossible à garantir : le fichier contiendrait ' + orphelines + (orphelines > 1 ? ' images' : ' image') + ' qu\'aucune page n\'affiche. Export refusé.');
     }
     // Garde-fou de confidentialité : aucune page hors de celles demandées ne doit voyager dans le fichier
     const TYPE = PDFName.of('Type');

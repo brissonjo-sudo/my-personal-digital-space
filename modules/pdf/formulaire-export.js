@@ -39,11 +39,12 @@
   // contenu ; avisFichier : ceux qui ne concernent que le fichier PDF (non transmis à la passerelle).
   // Tout formulaire est aplati, même sans saisie : sinon ses widgets seraient copiés sans AcroForm
   // (orphelins, encore modifiables dans certains lecteurs) et les valeurs déjà présentes perdues au texte.
-  function remplir(lecteur, src, valeurs, avis, avisFichier = avis) {
+  // gardees : indices (base 0) des pages qui restent dans le fichier ; seuls les champs qui y ont un widget sont contrôlés
+  function remplir(lecteur, src, valeurs, avis, avisFichier = avis, gardees) {
     const { PDFName } = PDFLib;
     if (!lecteur.catalog.has(PDFName.of('AcroForm'))) return;
     if (!valeurs.size) {   // sans saisie, un formulaire mal formé ne doit pas empêcher l'export du document
-      try { if (aplatir(lecteur.getForm(), src, avis)) avisFichier.push('Le formulaire de « ' + src.nom + ' » est figé dans le fichier exporté : ses champs n\'y sont plus modifiables.'); }
+      try { if (aplatir(lecteur.getForm(), src, avis, gardees)) avisFichier.push('Le formulaire de « ' + src.nom + ' » est figé dans le fichier exporté : ses champs n\'y sont plus modifiables.'); }
       catch (err) { avis.push('Le formulaire de « ' + src.nom + ' » n\'a pas pu être figé (' + (err.message || err) + ') : ses champs sont copiés tels quels.'); }
       return;
     }
@@ -56,7 +57,7 @@
       try { appliquer(form, nom, v); }
       catch (err) { throw new Error('Champ « ' + nom + ' » de « ' + src.nom + ' » : ' + (err.message || err)); }
     }
-    try { aplatir(form, src, avis); }
+    try { aplatir(form, src, avis, gardees); }
     catch (err) { throw new Error('Le formulaire de « ' + src.nom + ' » ne peut pas être aplati (' + (err.message || err) + ').'); }
   }
   // Aplatit comme PDFForm.flatten du fork, dont il reprend la boucle (2.11.1, figée par SRI : les méthodes
@@ -72,19 +73,30 @@
     return true;
   }
 
-  function aplatir(form, src, avis) {
-    const champs = form.getFields();
-    if (!champs.length) return false;
-    // updateFieldAppearances régénère en Helvetica (WinAnsi) l'apparence des champs sans /AP : un caractère hors
-    // WinAnsi y devient « ? » en silence. Les valeurs concernées sont signalées d'abord (jamais remplacées sans avis).
-    const { PDFTextField } = PDFLib;
-    for (const champ of champs) {
-      if (!(champ instanceof PDFTextField) || !champ.needsAppearancesUpdate()) continue;
-      let v; try { v = champ.getText(); } catch { continue; }
+  // Valeurs qu'updateFieldAppearances régénérerait en Helvetica (champs sans /AP) : texte, ou options choisies d'une liste
+  const valeursAffichees = champ => {
+    const { PDFTextField, PDFDropdown, PDFOptionList } = PDFLib;
+    if (champ instanceof PDFTextField) return [champ.getText()];
+    return champ instanceof PDFDropdown || champ instanceof PDFOptionList ? champ.getSelected() : [];
+  };
+  // Un caractère hors WinAnsi y devient « ? » en silence : signalé d'abord (jamais remplacé sans avis)
+  function avertirWinAnsi(form, champ, src, avis, refs) {
+    if (!champ.needsAppearancesUpdate || !champ.needsAppearancesUpdate()) return;
+    const pages = champ.acroField.getWidgets().map(w => { try { return form.findWidgetPage(w).ref; } catch { return null; } });
+    if (refs && !pages.some(r => r && refs.has(r))) return;   // champ sur une page retirée ou caviardée
+    let valeurs; try { valeurs = valeursAffichees(champ); } catch { return; }
+    for (const v of valeurs) {
       if (!v) continue;
       try { MPDS.pdfTexte.verifier(v); }
-      catch (err) { avis.push('Champ « ' + champ.getName() + ' » de « ' + src.nom + ' » : ' + (err.message || err) + ' Dans le fichier exporté, ces caractères sont remplacés par « ? ».'); }
+      catch (err) { avis.push('Champ « ' + champ.getName() + ' » de « ' + src.nom + ' » : ' + (err.message || err) + ' Dans le fichier exporté, ces caractères sont remplacés par « ? ».'); return; }
     }
+  }
+
+  function aplatir(form, src, avis, gardees) {
+    const champs = form.getFields();
+    if (!champs.length) return false;
+    const refs = gardees && new Set(gardees.map(i => form.doc.getPage(i).ref));
+    for (const champ of champs) avertirWinAnsi(form, champ, src, avis, refs);
     form.updateFieldAppearances();
     const perdus = new Set();
     for (const champ of champs) {
