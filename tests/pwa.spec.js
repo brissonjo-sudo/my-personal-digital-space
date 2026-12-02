@@ -191,6 +191,27 @@ test('une copie impossible à l\'activation ne la bloque pas et garde l\'ancien 
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 });
 
+test('une migration restée incomplète est reprise à la navigation suivante : OCR lisible hors ligne', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  const ocr = await sw.evaluate(async ([c]) => {
+    const url = OCR_PREFIXES[0] + '9.9.9/ancien.js';
+    await (await caches.open('mpds-v0')).put(url, new Response('ocr'));
+    const put = Cache.prototype.put;
+    Cache.prototype.put = () => Promise.reject(new DOMException('quota', 'QuotaExceededError'));
+    const attente = ExtendableEvent.prototype.waitUntil; let p;
+    ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
+    self.dispatchEvent(new ExtendableEvent('activate')); await p;   // activation : la copie échoue
+    ExtendableEvent.prototype.waitUntil = attente; Cache.prototype.put = put;   // stockage rétabli
+    return url;
+  }, [CACHE]);
+  await page.goto('index.html');   // navigation racine en ligne : la migration reprend
+  await expect.poll(() => sw.evaluate(async ([c, u]) => ({ copie: !!(await (await caches.open(c)).match(u)), vieux: (await caches.keys()).includes('mpds-v0') }), [CACHE, ocr])).toEqual({ copie: true, vieux: false });
+  await context.setOffline(true);
+  expect(await page.evaluate(async u => (await (await fetch(u)).text()), ocr)).toBe('ocr');
+});
+
 test('OCR disponible hors-ligne après un premier usage', async ({ page, context }) => {
   test.setTimeout(240_000);
   await ouvrirApp(page);

@@ -117,36 +117,34 @@ self.addEventListener('install', event => {
   })());
 });
 
-self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const noms = await caches.keys();
-    // L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
-    // toucher à ses caches, seulement aux anciennes versions des nôtres.
-    // Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
-    // on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
-    // shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
-    // Une copie qui échoue (quota…) ne doit ni bloquer l'activation ni coûter l'ancien cache : il reste jusqu'à une activation réussie.
+// L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
+// toucher à ses caches, seulement aux anciennes versions des nôtres.
+// Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
+// on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
+// shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
+// Une copie qui échoue (quota…) laisse l'ancien cache en place : la migration est reprise à la navigation suivante (voir fetch).
+async function migrer() {
+  const courant = await caches.open(VERSION);
+  for (const n of (await caches.keys()).filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
+    let complet = true;
     try {
-      const courant = await caches.open(VERSION);
-      for (const n of noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
-        let complet = true;
+      const ancien = await caches.open(n);
+      for (const req of await ancien.keys()) {
         try {
-          const ancien = await caches.open(n);
-          for (const req of await ancien.keys()) {
-            try {
-              if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
-                const rep = await ancien.match(req);
-                if (rep) await courant.put(req, rep);
-              }
-            } catch { complet = false; }
+          if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
+            const rep = await ancien.match(req);
+            if (rep) await courant.put(req, rep);
           }
         } catch { complet = false; }
-        if (complet) await caches.delete(n);
       }
-    } catch { /* repli : on active quand même */ } finally {
-      await self.clients.claim();
-    }
-  })());
+    } catch { complet = false; }
+    if (complet) await caches.delete(n);
+  }
+}
+
+self.addEventListener('activate', event => {
+  // claim() dans tous les cas : un échec de migration ne doit pas empêcher l'activation
+  event.waitUntil(migrer().catch(() => {}).finally(() => self.clients.claim()));
 });
 
 // Réseau d'abord, revalidé auprès du serveur : un fetch ordinaire passe par le cache HTTP
@@ -174,6 +172,7 @@ self.addEventListener('fetch', event => {
             await cache.put('./index.html', copie);   // avant remplir : sinon il la reprendrait du cache HTTP, peut-être périmée
             await remplir(cache);
           })().catch(() => {}));
+          event.waitUntil(migrer().catch(() => {}));   // reprend une migration restée incomplète (quota à l'activation)
         }
         return reseau;
       } catch {
