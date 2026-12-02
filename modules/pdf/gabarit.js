@@ -12,7 +12,7 @@
     <div class="pdf-doc">
       <h1 class="pdf-titre-vide">PDF</h1>
       <span class="pdf-nom" id="pdf-nom"></span>
-      <span class="pdf-meta"><span class="pdf-nb" id="pdf-nb"></span><span id="pdf-modif" class="pdf-modif" role="status"></span></span>
+      <span class="pdf-meta"><span class="pdf-nb" id="pdf-nb"></span><span id="pdf-modif" class="pdf-modif" role="status"></span><button type="button" class="pdf-btn pdf-fermer" id="pdf-fermer" title="Fermer le document : les PDF chargés quittent l'écran">${i('fermer', 14)} Fermer</button></span>
     </div>
     <div class="pdf-outils" id="pdf-outils" hidden>
       <button type="button" class="pdf-btn pdf-btn-icone" id="pdf-prec" aria-label="Page précédente">${i('precedent')}</button>

@@ -126,6 +126,20 @@
     courante = null;
   }
 
+  // « Fermer » : retour à l'écran vide. L'ouverture ou l'ajout en cours et les PDF en attente du mode fusion
+  // sont abandonnés ; le mode fusion reste tel quel.
+  function fermer() {
+    if (modele.modifie && modele.liste.length && !confirm('Des modifications ne sont pas enregistrées. Fermer le document et les perdre ?')) return;
+    fusion.remplacer(async () => {
+      jetonOuverture++;
+      fermerDocument();
+      page = 1; etat('vide'); message('');
+      q.nom.textContent = ''; q.nb.textContent = ''; q.outils.hidden = true;
+      actions.maj();
+      q.vide.focus();   // le bouton Fermer disparaît
+    });
+  }
+
   // ---- Ouverture (lecture et contrôle du fichier : depot.js) ----
   const { lire, raison } = MPDS.pdfDepot;
   const messageErreur = err => message(raison(err), true);
@@ -209,7 +223,7 @@
     racine.innerHTML = MPDS.pdfGabarit();    // gabarit statique (gabarit.js) : aucune donnée de fichier
     module = racine.querySelector('.pdf-module');
     q = {};
-    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif', 'fusion']) {
+    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif', 'fusion', 'fermer']) {
       q[n] = racine.querySelector('#pdf-' + n);
     }
     miniatures = MPDS.pdfMiniatures.creer({
@@ -242,6 +256,7 @@
     q.moins.addEventListener('click', () => changerZoom(-1));
     q.plus.addEventListener('click', () => changerZoom(1));
     q.largeur.addEventListener('click', () => { ajuste = true; afficher(); });
+    q.fermer.addEventListener('click', fermer);
     MPDS.pdfMolette.brancher(q.scene, { zoomer: changerZoom, page: () => page, total: () => modele.liste.length, aller: allerA });
 
     MPDS.pdfDepot.brancher(module, fusion.deposer);
@@ -277,4 +292,21 @@
   }
 
   MPDS.enregistrer({ id: ID, titre: 'PDF', icone: 'pdf', monter, demonter, surFichier });
+
+  // Liseuse par défaut : PDF ouverts depuis l'explorateur dans la PWA installée (manifeste : file_handlers ;
+  // Chrome et Edge sur ordinateur). Après le démarrage du cœur (son routeur irait sinon au module par défaut).
+  // Plusieurs fichiers : le premier ouvert, les autres ajoutés à la suite.
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!('launchQueue' in window)) return;
+    window.launchQueue.setConsumer(async ({ files }) => {
+      if (!files || !files.length) return;
+      try {
+        const fichiers = await Promise.all(files.map(f => f.getFile()));   // fichier déplacé ou supprimé entre-temps : refus
+        if (await MPDS.envoyer(fichiers[0], ID) && fichiers.length > 1) await fusion.ajouter(fichiers.slice(1));
+      } catch (err) {
+        const texte = 'Le fichier n\'a pas pu être lu (' + ((err && err.message) || err) + ').';
+        if (q) message(texte, true); else console.warn(texte);   // shortcut: module jamais affiché, message en console seulement (cas rare : fichier déplacé)
+      }
+    });
+  });
 })();
