@@ -105,7 +105,7 @@ const CAS_NON_RASTER = [
   ['tableau images, text/html', 'p5', nom => ({ md: '![x](i.html)', images: [{ chemin: 'i.html', type: 'text/html', texte: '<p>x</p><script>caches.open("' + nom + '")</script>' }] })],
 ];
 for (const [titre, nom, fabrique] of CAS_NON_RASTER) {
-  test('image non raster (' + titre + ') : URL data:, script inerte', async ({ page, context }) => {
+  test('image non raster (' + titre + ') : URL data:, aucune exécution dans l\'origine de MPDS', async ({ page, context }) => {
     const c = fabrique('mpds-pirate-' + nom);
     const md = c.svg ? c.md.replace('BASE64', Buffer.from(c.b64).toString('base64')) : c.md;
     const r = await rendreImage(page, md, c.images);

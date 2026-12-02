@@ -368,7 +368,7 @@ test('HEIC plus lourd une fois en JPEG : signalé et expliqué (c\'est normal), 
   await expect(page.locator('.img-avis')).toHaveText(['Converti en JPEG.', /^Plus lourd que l'original : c'est normal/]);
 });
 
-test('vignette : un SVG n\'a pas de blob de même origine, un PNG garde sa vignette', async ({ page, context }) => {
+test('vignette : un SVG n\'a pas de blob de même origine (aucune exécution dans l\'origine de MPDS), un PNG garde sa vignette', async ({ page, context }) => {
   await ouvrirImages(page);
   await page.evaluate(async () => {
     const c = document.createElement('canvas'); c.width = c.height = 4;
@@ -388,4 +388,23 @@ test('vignette : un SVG n\'a pas de blob de même origine, un PNG garde sa vigne
     await p2.waitForTimeout(800);
   }
   expect(await page.evaluate(() => caches.has('img-pirate'))).toBe(false);
+});
+
+test('vignette : un vrai PNG sans type MIME garde sa vignette, un SVG sans type n\'obtient jamais de blob', async ({ page }) => {
+  await ouvrirImages(page);
+  await page.evaluate(async () => {
+    window.__types = [];
+    const orig = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = b => { window.__types.push(b.type); return orig(b); };
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>caches.open("img-pirate2")</script></svg>';
+    MPDS.envoyer(new File([svg], 'a.svg', { type: '' }), 'images');
+    MPDS.envoyer(new File([png], 'b.png', { type: '' }), 'images');
+  });
+  await expect(page.locator('.img-item')).toHaveCount(2);
+  const src = i => page.locator('.img-item').nth(i).locator('img').getAttribute('src');
+  await expect.poll(() => src(1)).toMatch(/^blob:/);
+  expect(await src(0)).toBeNull();
+  expect(await page.evaluate(() => window.__types)).toEqual(['image/png']);   // type canonique détecté, jamais celui d'origine
 });
