@@ -2,24 +2,27 @@
 // zones caviardées) est relu par PDF.js, chaque page rendue en image dans une zone ajoutée à <body>, puis la fenêtre
 // d'impression du navigateur s'ouvre (pdf.css masque le reste à l'impression). Pas d'iframe : la CSP l'interdit.
 // Chaque page imprimée garde la taille de la page du PDF (règles @page nommées, générées d'après les dimensions :
-// aucune donnée de fichier). Rien n'est stocké. Publie MPDS.pdfImpression.imprimer(octets, titre, progression(k, n)).
+// aucune donnée de fichier). Annotations du PDF : règles d'impression (intent 'print'). Rien n'est stocké.
+// Publie MPDS.pdfImpression.imprimer(octets, titre, progression(k, n), valide()) ; valide() faux (document fermé ou
+// remplacé) : tout est abandonné, rien ne s'imprime, → false.
 (() => {
   'use strict';
   const DPI = 200;               // compromis netteté du texte / mémoire (une page A4 : 1654 × 2339 px)
   const MAX_PIXELS = 16777216;   // plafond d'un canvas (comme visionneuse.js)
   const MM = 25.4 / 72;          // points PDF → millimètres
 
-  // Rend chaque page en PNG ; → [{ url, l, h (mm) }]. Le document PDF.js est détruit à la fin.
-  async function rendre(octets, progression) {
+  // Rend chaque page en PNG ; → [{ url, l, h (mm) }], arrêté dès que valide() est faux. Le document PDF.js est détruit à la fin.
+  async function rendre(octets, progression, valide) {
     const doc = await (await MPDS.pdfjs.ouvrir(octets)).promise, pages = [];
     try {
-      for (let i = 1; i <= doc.numPages; i++) {
+      for (let i = 1; i <= doc.numPages && valide(); i++) {
         progression(i, doc.numPages);
         const p = await doc.getPage(i), base = p.getViewport({ scale: 1 });
         const vue = p.getViewport({ scale: Math.min(DPI / 72, Math.sqrt(MAX_PIXELS / (base.width * base.height))) });
         const cv = document.createElement('canvas');
         cv.width = Math.floor(vue.width); cv.height = Math.floor(vue.height);
-        await p.render({ canvasContext: cv.getContext('2d'), viewport: vue }).promise;   // fond blanc posé par PDF.js
+        // intent 'print' : annotations « à imprimer » présentes, « écran seulement » absentes ; fond blanc posé par PDF.js
+        await p.render({ canvasContext: cv.getContext('2d'), viewport: vue, intent: 'print' }).promise;
         const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
         cv.width = cv.height = 0;   // mémoire du canvas rendue tout de suite
         if (!blob) throw new Error('page ' + i + ' trop grande pour être rendue');
@@ -67,10 +70,12 @@
     };
   }
 
-  async function imprimer(octets, titre, progression = () => {}) {
-    const fin = await preparer(await rendre(octets, progression), titre);
+  async function imprimer(octets, titre, progression = () => {}, valide = () => true) {
+    const fin = await preparer(await rendre(octets, progression, valide), titre);
+    if (!valide()) { fin(); return false; }   // document fermé ou remplacé : zone et images retirées, rien d'imprimé
     window.addEventListener('afterprint', fin, { once: true });
     window.print();
+    return true;
   }
 
   MPDS.pdfImpression = { imprimer };
