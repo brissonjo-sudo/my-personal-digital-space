@@ -87,8 +87,9 @@
       catch (err) {
         if (!(err instanceof MPDS.pdfRessources.Illisible)) throw err;
         const n = i + 1;
-        if (caviarde) throw new Error('Caviardage impossible à garantir : le contenu de la page ' + n + ' de « ' + nom + ' » ne peut pas être lu (' + err.message + '). Export refusé.');
-        avis.push('Page ' + n + ' de « ' + nom + ' » : son contenu ne peut pas être lu, ses ressources sont gardées en entier (des images d\'autres pages peuvent rester dans le fichier).');
+        const e = err.fem ? 'e' : '';   // « l'apparence … ne peut pas être lue »
+        if (caviarde) throw new Error('Caviardage impossible à garantir : ' + (err.quoi || 'le contenu') + ' de la page ' + n + ' de « ' + nom + ' » ne peut pas être lu' + e + ' (' + err.message + '). Export refusé.');
+        avis.push('Page ' + n + ' de « ' + nom + ' » : ' + (err.quoi || 'son contenu') + ' ne peut pas être lu' + e + ', ses ressources sont gardées en entier (des images d\'autres pages peuvent rester dans le fichier).');
       }
       page.delete(PDFName.of('B'));   // perles d'articles : les fils ne sont pas recopiés, et une perle sans /P tire la page retirée
       // métadonnées propres à la page : orphelines après coup, mais pdf-lib écrit tous les objets du contexte
@@ -186,8 +187,9 @@
     // Garde-fou indépendant du filtrage : aucune image du fichier que le contenu d'une page n'atteigne (ressources.js)
     if (caviarde) {
       await sortie.flush();   // les images incorporées à l'instant (signature, tampon) existent dans le contexte
-      const orphelines = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());
-      if (orphelines) throw new Error('Caviardage impossible à garantir : le fichier contiendrait ' + orphelines + (orphelines > 1 ? ' images' : ' image') + ' qu\'aucune page n\'affiche. Export refusé.');
+      const o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());
+      const orphelins = [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire')].filter(Boolean);
+      if (orphelins.length) throw new Error('Caviardage impossible à garantir : le fichier contiendrait ' + orphelins.join(' et ') + ' qu\'aucune page n\'affiche. Export refusé.');
     }
     // Garde-fou de confidentialité : aucune page hors de celles demandées ne doit voyager dans le fichier
     const TYPE = PDFName.of('Type');

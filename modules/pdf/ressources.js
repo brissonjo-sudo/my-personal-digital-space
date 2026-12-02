@@ -1,15 +1,18 @@
 // Module PDF — ressources des pages gardées à l'export : copier une page copie TOUT ce que ses /Resources
 // désignent (héritées du nœud /Pages ou partagées avec la page caviardée : son image partirait avec). Ce module
-// ne laisse à chaque « porteur » de ressources (page, formulaire, motif de pavage, police Type3, groupe d'un
-// masque doux, apparence d'annotation) qu'une COPIE filtrée de ses /Resources : les noms cités dans SON contenu,
-// et dans celui des porteurs sans /Resources propres, qui lisent celles de leur parent. Un dictionnaire partagé
-// n'est jamais modifié en place. Garder trop est sans danger, retirer trop casserait l'affichage.
-// controler() : garde-fou sur le fichier produit, indépendant du filtrage (aucune image qu'aucune page n'atteint).
+// ne laisse à chaque « porteur » de ressources (page, formulaire, motif, police Type3, groupe d'un masque doux,
+// apparence d'annotation… : tout dictionnaire ou flux qui porte /Resources) qu'une COPIE filtrée de ses /Resources :
+// les noms cités dans SON contenu, et dans celui des porteurs sans /Resources propres, qui lisent celles de leur
+// parent. Les porteurs sont trouvés par un parcours générique des objets retenus, pas par une liste de chemins.
+// Un dictionnaire partagé n'est jamais modifié en place. Garder trop est sans danger, retirer trop casserait
+// l'affichage : en cas de doute, on garde.
+// controler() : garde-fou sur le fichier produit, indépendant du filtrage (image ou formulaire qu'aucune page n'atteint).
 // Dépend de PDFLib (chargé à la demande). Publie MPDS.pdfRessources.{ jetons, filtrerPage, controler, Illisible }.
 (() => {
   'use strict';
   const BLANC = ' \t\r\n\f\0', DELIM = '()<>[]{}/%';
   const decoderNom = s => s.replace(/#([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const NOMS = /\/[^\s\/\[\]()<>{}%]+/g;   // recherche simple : tout /Nom, chaînes et commentaires compris (garde trop)
 
   // Noms (/Nom) cités dans un flux de contenu, sans ceux des commentaires, des chaînes ( ) et < > ni des
   // données d'image en ligne (BI … ID … EI). Noms décodés (#xx). Texte en latin1.
@@ -32,19 +35,21 @@
         const j = mot(i), m = s.slice(i, j);
         i = j;
         if (m === 'BI') enLigne = true;
-        else if (m === 'ID' && enLigne) {   // données binaires jusqu'à « EI » entouré de blancs
+        else if (m === 'ID' && enLigne) {   // données jusqu'à « EI » : après un blanc, ou collé à la fin d'un codage ASCII (« > » ou « ~> »)
           enLigne = false;
-          const re = /[ \t\r\n\f\0]EI(?![^ \t\r\n\f\0])/g;
+          const re = /(?:[ \t\r\n\f\0]|>)EI(?![^ \t\r\n\f\0])/g;
           re.lastIndex = i;
           const f = re.exec(s);
-          i = f ? f.index + f[0].length : n;
+          if (f) i = f.index + f[0].length;
+          else { for (const x of s.slice(i).match(NOMS) || []) noms.add(decoderNom(x.slice(1))); i = n; }   // fin introuvable : tout le reste compte
         }
       }
     }
     return noms;
   }
 
-  // Contenu d'un flux non lisible (filtre inconnu, Flate cassé) : les noms utilisés sont inconnus
+  // Contenu d'un flux non lisible (filtre inconnu, Flate cassé) : les noms utilisés sont inconnus.
+  // quoi / fem : ce qui est illisible, si ce n'est pas le contenu de la page (pour le message)
   class Illisible extends Error {}
   function nomsDuFlux(s) {
     let octets;
@@ -56,50 +61,63 @@
   const SOUS = ['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'];
   const nom = k => decoderNom(String(k).slice(1));
 
-  // Porteur de /Resources désigné par un objet des ressources : { dict (qui porte /Resources), flux (son contenu) } ou null
-  function porteur(o) {
-    const { PDFDict, PDFStream, PDFName } = PDFLib, d = o instanceof PDFStream ? o.dict : o instanceof PDFDict ? o : null;
-    if (!d) return null;
-    const st = k => String(d.get(PDFName.of(k)));
-    if (o instanceof PDFStream) return st('Subtype') === '/Form' || st('PatternType') === '1' ? { dict: d, flux: [o] } : null;   // formulaire, motif de pavage
+  // Porteur de /Resources : { dict (qui porte /Resources), flux (son contenu), tout (pas de contenu propre : tout reste) } ou null.
+  // Une police Type3 lit ses CharProcs, même sans /Resources propres (elle lit alors celles du parent).
+  function porteur(o, d) {
+    const { PDFDict, PDFStream, PDFName } = PDFLib, st = k => String(d.get(PDFName.of(k)));
+    if (o instanceof PDFStream && (st('Subtype') === '/Form' || st('PatternType') === '1')) return { dict: d, flux: [o] };   // formulaire, motif de pavage
     if (st('Subtype') === '/Type3') {
       const cp = d.lookup(PDFName.of('CharProcs'));
       return { dict: d, flux: cp instanceof PDFDict ? cp.values().map(v => d.context.lookup(v)).filter(v => v instanceof PDFStream) : [] };
     }
-    const sm = d.lookup(PDFName.of('SMask')), g = sm instanceof PDFDict && sm.lookup(PDFName.of('G'));   // ExtGState : groupe du masque doux
-    return g instanceof PDFStream ? { dict: g.dict, flux: [g] } : null;
+    return d.has(PDFName.of('Resources')) ? { dict: d, flux: [], tout: true } : null;   // ex. motif de dégradé : ses ressources restent, on y descend
   }
 
-  // Cœur : ressources `res` lues par `flux`. Renvoie le dictionnaire filtré (copie) ; si cx.modif, les porteurs
-  // à /Resources propres reçoivent à leur tour leur copie filtrée. Les images retenues sont notées dans cx.images.
-  function copieFiltree(cx, res, flux) {
-    const { PDFDict, PDFName, PDFStream } = PDFLib, ctx = cx.ctx, RES = PDFName.of('Resources');
-    const utiles = new Set(), lus = new Set(), propres = [];
+  // Cœur : ressources `res` lues par `flux` (`tout` : toutes retenues). Renvoie le dictionnaire filtré (copie) ; si cx.modif,
+  // les porteurs à /Resources propres reçoivent à leur tour leur copie filtrée. Objets retenus notés dans cx.images et cx.formes.
+  function copieFiltree(cx, res, flux, tout) {
+    const { PDFDict, PDFArray, PDFName, PDFStream, PDFRef } = PDFLib, ctx = cx.ctx, RES = PDFName.of('Resources'), TYPE = PDFName.of('Type'), SUBTYPE = PDFName.of('Subtype');
+    const utiles = new Set(), vus = new Set(), racines = new Set(), propres = [];
     const lire = s => nomsDuFlux(s).forEach(n => utiles.add(n));
     flux.forEach(lire);
+    // Parcours générique depuis une entrée retenue : tout dictionnaire, flux ou tableau atteint ; pages, arbre et catalogue exclus
+    const explorer = racine => {
+      for (const pile = [racine]; pile.length;) {
+        let o = pile.pop();
+        if (o instanceof PDFRef) o = ctx.lookup(o);
+        if (!o || vus.has(o)) continue;
+        vus.add(o);
+        if (o instanceof PDFArray) { pile.push(...o.asArray()); continue; }
+        const d = o instanceof PDFStream ? o.dict : o instanceof PDFDict ? o : null;
+        if (!d || ['/Page', '/Pages', '/Catalog'].includes(String(d.get(TYPE)))) continue;
+        const sub = o instanceof PDFStream && String(d.get(SUBTYPE));
+        if (sub === '/Image' && cx.images) cx.images.add(o);
+        if (sub === '/Form' && cx.formes) cx.formes.add(o);
+        const p = porteur(o, d), propre = p && d.has(RES);
+        if (propre) propres.push(p); else if (p) p.flux.forEach(lire);   // sans /Resources : lit celles du parent, ses noms comptent ici
+        for (const [k, v] of d.entries()) if (!(propre && k === RES)) pile.push(v);
+      }
+    };
     for (let change = !!res; change;) {
       change = false;
       for (const k of ['XObject', 'Pattern', 'Font', 'ExtGState']) {
         const sd = res.lookup(PDFName.of(k));
         if (sd instanceof PDFDict) for (const [n, v] of sd.entries()) {
-          const o = ctx.lookup(v);
-          if (!utiles.has(nom(n))) continue;
-          if (cx.images && o instanceof PDFStream && String(o.dict.get(PDFName.of('Subtype'))) === '/Image') cx.images.add(o);
-          const p = porteur(o);
-          if (!p || lus.has(p.dict)) continue;
-          lus.add(p.dict);
-          if (p.dict.has(RES)) propres.push(p);   // lit ses propres ressources
-          else { p.flux.forEach(lire); change = true; }   // lit celles de son parent : ses noms comptent ici
+          if (racines.has(v) || !(tout || utiles.has(nom(n)))) continue;
+          racines.add(v); explorer(v); change = true;
         }
       }
     }
-    const neuf = PDFDict.withContext(ctx);
-    for (const [k, v] of res ? res.entries() : []) {
-      const s = SOUS.includes(nom(k)) ? ctx.lookup(v) : null;
-      if (!(s instanceof PDFDict)) { neuf.set(k, v); continue; }
-      const d = PDFDict.withContext(ctx);
-      for (const [n, x] of s.entries()) if (utiles.has(nom(n))) d.set(n, x);
-      neuf.set(k, d);
+    let neuf = res;
+    if (!tout) {
+      neuf = PDFDict.withContext(ctx);
+      for (const [k, v] of res ? res.entries() : []) {
+        const s = SOUS.includes(nom(k)) ? ctx.lookup(v) : null;
+        if (!(s instanceof PDFDict)) { neuf.set(k, v); continue; }
+        const d = PDFDict.withContext(ctx);
+        for (const [n, x] of s.entries()) if (utiles.has(nom(n))) d.set(n, x);
+        neuf.set(k, d);
+      }
     }
     propres.forEach(p => porteurPropre(cx, p));
     return neuf;
@@ -111,8 +129,8 @@
     cx.faits.add(p.dict);
     const own = p.dict.lookup(RES);
     if (!(own instanceof PDFLib.PDFDict)) return;
-    const neuf = copieFiltree(cx, own, p.flux);
-    if (cx.modif) p.dict.set(RES, neuf);
+    const neuf = copieFiltree(cx, own, p.flux, p.tout);
+    if (cx.modif && !p.tout) p.dict.set(RES, neuf);
   }
 
   // Flux d'apparence (/AP : N, R, D et leurs sous-états) des annotations d'une page
@@ -136,21 +154,25 @@
     const flux = (c instanceof PDFArray ? c.asArray().map(x => cx.ctx.lookup(x)) : [c]).filter(s => s instanceof PDFStream);
     const res = page.Resources(), neuf = copieFiltree(cx, res, flux);
     if (cx.modif && res) page.set(PDFName.of('Resources'), neuf);
-    for (const s of apparences(cx.ctx, page)) porteurPropre(cx, { dict: s.dict, flux: [s] });
+    for (const s of apparences(cx.ctx, page)) {
+      if (cx.formes) cx.formes.add(s);
+      try { porteurPropre(cx, { dict: s.dict, flux: [s] }); }
+      catch (err) { if (err instanceof Illisible) { err.quoi = 'l\'apparence d\'une annotation'; err.fem = true; } throw err; }
+    }
   }
 
   // Page gardée de la copie lue : ses ressources (et celles de tout porteur retenu) sont remplacées par des copies filtrées.
   // Lève Illisible si un contenu ne peut pas être décodé ; les ressources restent alors entières.
   const filtrerPage = (ctx, page, faits) => parcourirPage({ ctx, faits, modif: true }, page);
 
-  // Garde-fou : toute image du fichier produit (hors masques d'une image retenue) doit être atteinte par le contenu
-  // d'une page. Renvoie le nombre d'images orphelines (0 : conforme). `pages` : pages du fichier produit.
+  // Garde-fou : toute image et tout formulaire (XObject) du fichier produit doit être atteint par le contenu d'une page.
+  // Renvoie { images, formes } : nombres d'orphelins (0 et 0 : conforme). `pages` : pages du fichier produit.
   function controler(ctx, pages) {
-    const { PDFStream, PDFName } = PDFLib, cx = { ctx, faits: new Set(), modif: false, images: new Set() };
+    const { PDFStream, PDFName } = PDFLib, cx = { ctx, faits: new Set(), modif: false, images: new Set(), formes: new Set() };
     pages.forEach(p => parcourirPage(cx, p.node));
-    const annexes = new Set();   // masques d'une image retenue
-    for (const i of cx.images) for (const k of ['SMask', 'Mask']) { const m = ctx.lookup(i.dict.get(PDFName.of(k))); if (m instanceof PDFStream) annexes.add(m); }
-    return ctx.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFStream && String(o.dict.get(PDFName.of('Subtype'))) === '/Image' && !cx.images.has(o) && !annexes.has(o)).length;
+    const sorte = o => o instanceof PDFStream && String(o.dict.get(PDFName.of('Subtype')));
+    const tous = ctx.enumerateIndirectObjects().map(([, o]) => o);
+    return { images: tous.filter(o => sorte(o) === '/Image' && !cx.images.has(o)).length, formes: tous.filter(o => sorte(o) === '/Form' && !cx.formes.has(o)).length };
   }
 
   MPDS.pdfRessources = { jetons, filtrerPage, controler, Illisible };
