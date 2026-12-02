@@ -227,6 +227,10 @@
       svg.addEventListener('pointerup', fin);
       svg.addEventListener('pointercancel', abandonner);
       svg.addEventListener('lostpointercapture', abandonner);   // après pointerup, le geste est déjà clos : sans effet
+      // Outil Sélection : le fond du calque laisse passer le pointeur (texte à sélectionner, pdf.css). Un appui hors
+      // du calque y est quand même traité, comme avant : il désélectionne, et un stylet défait le geste de la paume.
+      // Sans preventDefault : la sélection du texte commence normalement.
+      feuille.addEventListener('pointerdown', e => { if (r.outil === 'sel' && !svg.contains(e.target)) debut(e); });
       feuille.append(cv, svg);
       redessiner();
       return feuille;
