@@ -75,3 +75,22 @@ test('petit fichier : aperçu complet, sans note', async ({ page }) => {
   await expect(page.locator('#apercu-note')).toBeHidden();
   await expect(page.locator('#apercu-contenu')).toContainText('| v9 | donnée 9 | 9 |');
 });
+
+test('image SVG piégée : URL data: (pas blob:), script inerte, image affichée', async ({ page, context }) => {
+  const url = await page.evaluate(async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>caches.open("mpds-pirate")</script></svg>';
+    const { fragment } = await MPDS.markdown.dom('![x](data:image/svg+xml;base64,' + btoa(svg) + ')', []);
+    const d = document.createElement('div'); d.append(fragment); document.body.append(d);
+    const img = d.querySelector('img');
+    await img.decode();
+    window.__naturalWidth = img.naturalWidth;
+    return img.src;
+  });
+  expect(url.startsWith('blob:')).toBe(false);
+  expect(url.startsWith('data:image/svg+xml')).toBe(true);
+  expect(await page.evaluate(() => window.__naturalWidth)).toBeGreaterThan(0);
+  const p2 = await context.newPage();
+  await p2.goto(url).catch(() => {});   // la navigation vers data: peut être bloquée : tant mieux
+  await p2.waitForTimeout(800);
+  expect(await page.evaluate(() => caches.has('mpds-pirate'))).toBe(false);
+});
