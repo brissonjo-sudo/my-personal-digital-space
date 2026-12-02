@@ -73,7 +73,7 @@ test('canvas refusé par le navigateur (image trop grande) : message clair, pas 
   expect(r).toBe('Image : Encodage impossible : image trop grande pour ce navigateur.');
 });
 
-const AVIS_ANIMATION = 'Image animée : L\'animation est supprimée, une seule image fixe est conservée.';
+const AVIS_ANIMATION = 'Image animée : l\'animation est supprimée, une seule image fixe est conservée.';
 
 test('animations : APNG et WebP animé réencodés → avis « animation supprimée » ; absent sinon', async ({ page }) => {
   const r = await page.evaluate(async () => {
@@ -114,6 +114,22 @@ test('animations : APNG à image de couverture hors animation → avis, image so
   expect(r.type).toBe('image/png');
   expect(r.acTL).toBe(false);
   expect([r.w, r.h]).toEqual([4, 2]);
+});
+
+const AVIS_GIF = 'GIF : une éventuelle animation est supprimée, une seule image fixe est conservée.';
+
+test('GIF (fixe ou animé) : avis propre au GIF, jamais « Image animée »', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const tete = [...'GIF89a'].map(c => c.charCodeAt(0)), lsd = [1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255];
+    const img = [0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0];
+    const fixe = new Uint8Array([...tete, ...lsd, ...img, 0x3B]), anime = new Uint8Array([...tete, ...lsd, ...img, ...img, 0x3B]);
+    const reenc = { mode: 'reencoder', taille: { mode: 'origine' }, format: 'png', qualite: 0.8 };
+    return { fixe: (await MPDS.imgTraitement.traiter(new File([fixe], 'f.gif'), reenc)).avis, anime: (await MPDS.imgTraitement.traiter(new File([anime], 'a.gif'), reenc)).avis };
+  });
+  for (const avis of [r.fixe, r.anime]) {
+    expect(avis).toContain(AVIS_GIF);
+    expect(avis).not.toContain(AVIS_ANIMATION);
+  }
 });
 
 test('PNG : un eXIf qui contient une position GPS est signalé comme tel', async ({ page }) => {

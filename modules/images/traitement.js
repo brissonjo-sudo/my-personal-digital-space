@@ -121,7 +121,8 @@
             ? 'Plus lourd que l\'original : le PNG convient aux captures d\'écran et aux logos ; pour une photo, choisissez JPEG ou WebP.'
             : 'Le résultat est plus lourd que l\'original : baissez la qualité ou la taille.');
       }
-      if (fmt === 'gif' || (!original && MPDS.imgMeta.animee(octets, fmt))) avis.push('Image animée : L\'animation est supprimée, une seule image fixe est conservée.');   // l'image fixe peut être une couverture distincte de l'animation (APNG)
+      if (fmt === 'gif') avis.push('GIF : une éventuelle animation est supprimée, une seule image fixe est conservée.');   // pas de détection : les octets 0x2C reviennent dans les données LZW
+      else if (!original && MPDS.imgMeta.animee(octets, fmt)) avis.push('Image animée : l\'animation est supprimée, une seule image fixe est conservée.');   // l'image fixe peut être une couverture distincte de l'animation (APNG)
       return { blob, nom: nomSortie(fichier.name, suffixe, EXT[type]), w, h, retires, avis };
     } finally { bmp.close(); }
   }

@@ -102,6 +102,18 @@ test('« Tout remplacer » : un texte modifié pendant le calcul n\'est pas écr
   await expect(zone(page)).toHaveValue('texte écrit pendant le calcul');
 });
 
+test('« Comparer » : un texte modifié pendant la comparaison, rien affiché', async ({ page }) => {
+  await page.evaluate(() => {
+    const executer = MPDS.texteOutils.executer;
+    MPDS.texteOutils.executer = async (...a) => { const r = await executer(...a); await new Promise(ok => setTimeout(ok, 600)); return r; };
+  });
+  await zone(page).fill('un chat'); await page.locator('#txt-autre').fill('un chien');
+  await page.getByRole('button', { name: 'Comparer', exact: true }).click();
+  await page.locator('#txt-autre').fill('un lapin');
+  await expect(page.locator('#txt-etat')).toHaveText('Texte modifié pendant la comparaison : relancez.');
+  await expect(page.locator('#txt-diff')).toBeHidden();
+});
+
 // Même texte, mais un réglage corrigé pendant le calcul : l'ancien résultat ne doit pas être appliqué sous les nouveaux réglages
 for (const [nom, corriger] of [
   ['« Remplacer par »', page => page.locator('#txt-par').fill('souris')],

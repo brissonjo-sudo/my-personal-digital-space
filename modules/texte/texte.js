@@ -128,7 +128,7 @@
   async function comparer() {
     const a = q.source.value, b = q.autre.value;
     const ops = await O().executer('difference', [a, b]);
-    if (q.source.value !== a || q.autre.value !== b) { message(MODIFIE, true); return; }   // la comparaison ne serait plus celle des textes affichés
+    if (q.source.value !== a || q.autre.value !== b) { message('Texte modifié pendant la comparaison : relancez.', true); return; }   // la comparaison ne serait plus celle des textes affichés
     const ajouts = ops.filter(o => o[0] === '+').length, retraits = ops.filter(o => o[0] === '-').length;
     q.diff.replaceChildren(...ops.map(([op, s]) => op === '=' ? document.createTextNode(s) : el(op === '+' ? 'ins' : 'del', { textContent: s })));
     q.diff.hidden = false;
