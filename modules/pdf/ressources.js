@@ -22,11 +22,14 @@
   // Noms (/Nom) cités dans un flux de contenu, PAR CATÉGORIE de ressource selon l'opérateur qui les consomme (un nom de balisage
   // ou de police ne désigne pas l'image homonyme). Sans ceux des commentaires, des chaînes ( ) et < >, des dictionnaires et tableaux
   // en ligne, ni des données d'image en ligne (BI … ID … EI). Un nom devant un opérateur inconnu, dans le dictionnaire d'une image
-  // en ligne ou après un EI introuvable compte dans TOUTES les catégories (garder trop est sans danger). Noms décodés (#xx), texte en latin1.
+  // en ligne ou après un EI introuvable compte dans TOUTES les catégories (garder trop est sans danger) : ces replis « par précaution »
+  // sont omis en mode `strict` (le garde-fou ne compte alors comme atteint que ce qu'un opérateur désigne vraiment).
+  // Dans le dictionnaire d'une image en ligne, seul le nom de /CS ou /ColorSpace est un espace colorimétrique (ColorSpace) ;
+  // les autres (clés, filtres abrégés) ne désignent aucune ressource. Noms décodés (#xx), texte en latin1.
   // Renvoie { XObject: Set, Font: Set, … }.
-  function jetons(s) {
+  function jetons(s, strict) {
     const noms = Object.fromEntries(SOUS.map(k => [k, new Set()])), n = s.length;
-    const tous = x => SOUS.forEach(k => noms[k].add(x));
+    const tous = x => { if (!strict) SOUS.forEach(k => noms[k].add(x)); };
     let i = 0, enLigne = false, prof = 0, pile = [];   // pile : opérandes de l'opérateur à venir (nom, ou null)
     const mot = j => { while (j < n && !BLANC.includes(s[j]) && !DELIM.includes(s[j])) j++; return j; };
     const operateur = op => {
@@ -43,23 +46,26 @@
       else if (c === '(') {   // chaîne littérale : parenthèses imbriquées, échappements
         for (let p = 1, d; p && ++i < n;) { d = s[i]; if (d === '\\') i++; else if (d === '(') p++; else if (d === ')') p--; }
         i++;
-        if (!prof && !enLigne) pile.push(null);
+        if (!prof) pile.push(null);
       } else if (c === '<') {   // « << » : début de dictionnaire ; sinon chaîne hexadécimale
-        if (s[i + 1] === '<') { i += 2; if (!prof++ && !enLigne) pile.push(null); } else { i = s.indexOf('>', i); i = i < 0 ? n : i + 1; if (!prof && !enLigne) pile.push(null); }
+        if (s[i + 1] === '<') { i += 2; if (!prof++) pile.push(null); } else { i = s.indexOf('>', i); i = i < 0 ? n : i + 1; if (!prof) pile.push(null); }
       } else if (c === '/') {
         const j = mot(i + 1), x = decoderNom(s.slice(i + 1, j));
         i = j;
-        if (enLigne) tous(x); else if (!prof) pile.push(x);
-      } else if (c === '[') { i++; if (!prof++ && !enLigne) pile.push(null); }
+        if (!prof) pile.push(x); else if (enLigne) noms.ColorSpace.add(x);   // nom dans un tableau d'image en ligne : base d'un espace colorimétrique
+      } else if (c === '[') { i++; if (!prof++) pile.push(null); }
       else if (c === '>' && s[i + 1] === '>') { i += 2; if (prof) prof--; }
       else if (DELIM.includes(c)) { i++; if (c === ']' && prof) prof--; }
       else {
         const j = mot(i), m = s.slice(i, j);
         i = j;
-        if (prof || (enLigne && m !== 'ID')) continue;
+        if (prof) continue;
+        if (enLigne && m !== 'ID') { pile.push(null); continue; }   // valeur du dictionnaire d'image en ligne
         if (m === 'BI') { operateur(m); enLigne = true; }
         else if (m === 'ID' && enLigne) {   // données jusqu'à « EI » : après un blanc, ou collé à la fin d'un codage ASCII (« > » ou « ~> »)
           enLigne = false;
+          for (let k = 0; k + 1 < pile.length; k += 2) if ((pile[k] === 'CS' || pile[k] === 'ColorSpace') && pile[k + 1]) noms.ColorSpace.add(pile[k + 1]);
+          pile = [];
           const re = /(?:[ \t\r\n\f\0]|>)EI(?![^ \t\r\n\f\0])/g;
           re.lastIndex = i;
           const f = re.exec(s);
@@ -76,11 +82,13 @@
   // Contenu d'un flux non lisible (filtre inconnu, Flate cassé) : les noms utilisés sont inconnus.
   // quoi / fem : ce qui est illisible, si ce n'est pas le contenu de la page (pour le message)
   class Illisible extends Error {}
-  function nomsDuFlux(s) {
-    let octets;
-    try { octets = s.getUnencodedContents ? s.getUnencodedContents() : PDFLib.decodePDFRawStream(s).decode(); }
-    catch (err) { throw new Illisible('flux illisible (' + (err.message || err) + ')'); }
-    return jetons(new TextDecoder('latin1').decode(octets));
+  // s : un flux, ou la liste des flux d'un même contenu (page à plusieurs flux : la norme coupe entre deux jetons, donc on les lit à la suite)
+  function nomsDuFlux(s, strict) {
+    const texte = f => {
+      try { return new TextDecoder('latin1').decode(f.getUnencodedContents ? f.getUnencodedContents() : PDFLib.decodePDFRawStream(f).decode()); }
+      catch (err) { throw new Illisible('flux illisible (' + (err.message || err) + ')'); }
+    };
+    return jetons((Array.isArray(s) ? s : [s]).map(texte).join('\n'), strict);
   }
 
   // Clés qui ne dessinent rien : le parcours n'y descend pas (un formulaire accroché là ne compte pas comme dessiné ;
@@ -105,7 +113,7 @@
   function copieFiltree(cx, res, flux, tout) {
     const { PDFDict, PDFArray, PDFName, PDFStream, PDFRef } = PDFLib, ctx = cx.ctx, RES = PDFName.of('Resources'), TYPE = PDFName.of('Type'), SUBTYPE = PDFName.of('Subtype');
     const utiles = Object.fromEntries(SOUS.map(k => [k, new Set()])), vus = new Set(), racines = new Set(), propres = [];
-    const lire = s => { const t = nomsDuFlux(s); SOUS.forEach(k => t[k].forEach(n => utiles[k].add(n))); };   // noms utiles PAR catégorie
+    const lire = s => { const t = nomsDuFlux(s, cx.strict); SOUS.forEach(k => t[k].forEach(n => utiles[k].add(n))); };   // noms utiles PAR catégorie
     flux.forEach(lire);
     // Parcours générique depuis une entrée retenue : tout dictionnaire, flux ou tableau atteint ; pages, arbre et catalogue exclus
     const explorer = racine => {
@@ -179,7 +187,7 @@
   function parcourirPage(cx, page) {
     const { PDFArray, PDFStream, PDFName } = PDFLib, c = cx.ctx.lookup(page.get(PDFName.of('Contents')));
     const flux = (c instanceof PDFArray ? c.asArray().map(x => cx.ctx.lookup(x)) : [c]).filter(s => s instanceof PDFStream);
-    const res = page.Resources(), neuf = copieFiltree(cx, res, flux);
+    const res = page.Resources(), neuf = copieFiltree(cx, res, flux.length ? [flux] : []);   // les flux de la page : un seul contenu
     if (cx.modif && res) page.set(PDFName.of('Resources'), neuf);
     for (const s of apparences(cx.ctx, page)) {
       if (cx.formes) cx.formes.add(s);
@@ -195,7 +203,7 @@
   // Garde-fou : toute image et tout formulaire (XObject) du fichier produit doit être atteint par le contenu d'une page.
   // Renvoie { images, formes } : nombres d'orphelins (0 et 0 : conforme). `pages` : pages du fichier produit.
   function controler(ctx, pages) {
-    const { PDFStream, PDFName } = PDFLib, cx = { ctx, faits: new Set(), modif: false, images: new Set(), formes: new Set() };
+    const { PDFStream, PDFName } = PDFLib, cx = { ctx, faits: new Set(), modif: false, strict: true, images: new Set(), formes: new Set() };
     pages.forEach(p => parcourirPage(cx, p.node));
     const sorte = o => o instanceof PDFStream && String(o.dict.get(PDFName.of('Subtype')));
     const tous = ctx.enumerateIndirectObjects().map(([, o]) => o);

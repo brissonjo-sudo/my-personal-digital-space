@@ -129,6 +129,35 @@ test.beforeEach(async ({ page }) => {
         heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref, Im2: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }),
           '/Im2 BMC /Im2 <</MCID 0>> BDC /Span /Im2 BDC BT /Im2 9 Tf 10 100 Td (VISIBLE) Tj ET EMC EMC EMC');
       },
+      // le secret SECRETIMG (image /Im2 de la page retirée) face à des contenus de la page gardée qui citent /Im2 sans l'afficher
+      // coupure entre deux flux : le nom reste en fin de flux (la norme coupe entre deux jetons), son opérateur ouvre le flux suivant
+      coupe: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H);
+        p1.node.set(nom(PDFLib)('Contents'), ctx.obj([cs(ctx, H + ' /Im2'), cs(ctx, 'BMC EMC')]));
+      },
+      coupeRi: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H);
+        p1.node.set(nom(PDFLib)('Contents'), ctx.obj([cs(ctx, H + ' /Im2'), cs(ctx, 'ri')]));
+      },
+      // dictionnaire d'une image en ligne : /CS /Im2 est un espace colorimétrique, /F /AHx un filtre abrégé : pas des images
+      biCs: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') }, ColorSpace: { Im2: PDFLib.PDFName.of('DeviceGray') } }),
+          H + ' q 9 0 0 9 0 0 cm BI /W 1 /H 1 /CS /Im2 /BPC 8 ID x EI Q');
+      },
+      biFiltre: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { AHx: img(ctx, 'SECRETIMG') } }),
+          H + ' q 9 0 0 9 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 7F> EI Q', '/AHx Do');
+      },
+      // replis « garder en cas de doute » : le filtre garde l'image, le contrôle (mode strict) ne la compte pas et refuse
+      inconnu: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H + ' BX /Im2 zz EX');
+      },
+      sansOperateur: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H + ' /Im2 0 0 m 10 10 l S');
+      },
+      avantBI: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H + ' /Im2 BI /W 1 /H 1 /CS /G /BPC 8 ID x EI');
+      },
       // pages « importées » (embedPdf, comme pdfpages ou iText) : chaque page devient un formulaire dont /Resources est le dictionnaire hérité entier
       embed: async ({ d }) => {
         const { PDFDocument, PDFName } = PDFLib, s = await PDFDocument.create(), c = s.context, f = await s.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -266,7 +295,7 @@ test('garde-fou sur le fichier produit : une image sur une clé inconnue de la p
 
 test("lecteur de contenu : noms rangés par catégorie selon l'opérateur ; commentaires, chaînes, images en ligne et noms échappés", async ({ page }) => {
   const r = await page.evaluate(() => {
-    const j = s => Object.fromEntries(Object.entries(MPDS.pdfRessources.jetons(s)).filter(([, v]) => v.size).map(([k, v]) => [k, [...v].sort()]));
+    const j = (s, strict) => Object.fromEntries(Object.entries(MPDS.pdfRessources.jetons(s, strict)).filter(([, v]) => v.size).map(([k, v]) => [k, [...v].sort()]));
     return [
       j('/A 1 Tf % /B (dans un commentaire)\n/C Do'),
       j('(voir /Im2 \\) /X (imbriqué /Y)) /Z Do'),
@@ -276,6 +305,7 @@ test("lecteur de contenu : noms rangés par catégorie selon l'opérateur ; comm
       j('/Inconnu ri /Autre /Machin zz'),
       j('q BI /W 8 /CS /G ID \u0000 /Cache \u0001 EI Q /Apres Do'),
       j('BI /W 8 /CS /Seul ID sans fin /Cache Do'),
+      j('BI /W 1 /CS [/I /Base 1 <00>] /F /AHx /Im2 ID x EI /Im2 BI /W 1 /ColorSpace /Cs2 ID x EI /Im3 0 0 m BX /Im4 zz EX', true),
     ];
   });
   const tous = (...n) => Object.fromEntries(['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'].map(k => [k, n]));
@@ -285,8 +315,9 @@ test("lecteur de contenu : noms rangés par catégorie selon l'opérateur ; comm
   expect(r[3]).toEqual({ XObject: ['Im1'], ExtGState: ['F x'], Shading: ['S0'], ColorSpace: ['C1', 'C2'], Pattern: ['P1', 'P2'] });
   expect(r[4]).toEqual({ Properties: ['Prop'] });   // étiquettes (BMC, MP) et noms des dictionnaires en ligne : aucune catégorie
   expect(r[5]).toEqual(tous('Autre', 'Machin'));   // opérateur inconnu : toutes catégories ; « ri » : aucune
-  expect(r[6]).toEqual({ ...tous('CS', 'G', 'W'), XObject: ['Apres', 'CS', 'G', 'W'] });   // dictionnaire d'image en ligne : toutes catégories
-  expect(r[7]).toEqual(tous('CS', 'Cache', 'Seul', 'W'));   // EI introuvable : tout le reste compte
+  expect(r[6]).toEqual({ ColorSpace: ['G'], XObject: ['Apres'] });   // dictionnaire d'image en ligne : seule la valeur de /CS est un nom de ressource
+  expect(r[7]).toEqual({ ...tous('Cache'), ColorSpace: ['Cache', 'Seul'] });   // EI introuvable : tout le reste compte
+  expect(r[8]).toEqual({ ColorSpace: ['Base', 'Cs2', 'I'] });   // mode strict : ni /Im2, /Im3, /Im4 (replis), ni /AHx
 });
 
 test('garde-fou : une image qu\'aucune page n\'atteint dans le fichier produit est comptée', async ({ page }) => {
@@ -301,6 +332,23 @@ test('garde-fou : une image qu\'aucune page n\'atteint dans le fichier produit e
     return [avant, MPDS.pdfRessources.controler(c, d.getPages()).images];
   });
   expect(r).toEqual([1, 0]);   // Im2 n'est pas citée : orpheline ; citée : plus aucune
+});
+
+test("contenu en deux flux et dictionnaire d'image en ligne : ni /Im2 en fin de flux avant BMC ou ri, ni /CS /Im2, ni /F /AHx ne font garder l'image homonyme", async ({ page }) => {
+  for (const n of ['coupe', 'coupeRi', 'biCs', 'biFiltre']) {
+    const r = await exporter(page, n);
+    expect([n, r.orig]).toEqual([n, true]);
+    expect([n, r.cav.erreur, r.cav.fuite, r.cav.texte]).toEqual([n, undefined, false, 'VISIBLE']);
+    expect([n, r.ext.erreur, r.ext.fuite, r.ext.texte]).toEqual([n, undefined, false, 'VISIBLE']);
+  }
+});
+
+test('garde-fou en mode strict : une image gardée seulement par un repli (opérateur inconnu, nom sans opérateur, nom avant BI) fait refuser le caviardage', async ({ page }) => {
+  for (const n of ['inconnu', 'sansOperateur', 'avantBI']) {
+    const r = await exporter(page, n);
+    expect([n, r.orig]).toEqual([n, true]);
+    expect([n, r.cav.erreur]).toEqual([n, expect.stringContaining('Caviardage impossible à garantir')]);
+  }
 });
 
 test("garde-fou : une image nommée seulement comme étiquette ou comme police est orpheline ; affichée par Do, elle ne l'est plus", async ({ page }) => {
