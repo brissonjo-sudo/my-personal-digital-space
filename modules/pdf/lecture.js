@@ -1,8 +1,9 @@
 // Module PDF — couches de lecture de la page affichée : texte sélectionnable (Ctrl+C) et liens cliquables, actifs avec
 // l'outil Sélection (pdf.css). Texte : couche de PDF.js 3.11 (renderTextLayer), sous le calque d'annotations ;
-// liens : au-dessus, sans prendre le pointeur (voir brancher). Lien web : http, https et mailto seulement, nouvel onglet, sans référent. Lien interne : la page
-// visée du même fichier, si elle est encore dans le document. Rien n'est stocké. Publie MPDS.pdfLecture.creer(ctx).
-//   ctx = { modele, aller(n), message(texte, erreur) }
+// liens : au-dessus, sans prendre le pointeur (voir brancher). Lien web : http, https et mailto seulement, nouvel
+// onglet, sans référent. Lien interne : la page visée du même fichier, si elle est encore dans le document (suivre :
+// aussi pour les signets, signets.js). Rien n'est stocké. Publie MPDS.pdfLecture.creer(ctx).
+//   ctx = { modele, aller(n, arrivee), message(texte, erreur) } ; arrivee : 'haut', ou { x, y } (points PDF, null : bord)
 (() => {
   'use strict';
   const PROTOCOLES = ['http:', 'https:', 'mailto:'];
@@ -13,21 +14,30 @@
   }
 
   function creer(ctx) {
-    // Index (0-based) de la page visée par une destination PDF.js, dans le fichier d'origine ; -1 si introuvable
-    async function cible(doc, dest) {
-      const d = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
-      const ref = Array.isArray(d) ? d[0] : null;
-      if (ref && typeof ref === 'object') return doc.getPageIndex(ref);
-      return Number.isInteger(ref) ? ref : -1;
+    let jeton = 0;   // navigation en cours : une plus récente, ou la fermeture du document, l'abandonne
+
+    // Endroit visé dans la page : [page, /XYZ, gauche, haut, zoom], [page, /FitH, haut], [page, /FitR, g, b, d, h]… ;
+    // sans position, le haut de la page
+    function endroit(d) {
+      const n = v => (typeof v === 'number' ? v : null), genre = d[1] && d[1].name;
+      const [x, y] = genre === 'XYZ' ? [n(d[2]), n(d[3])] : /^FitB?H$/.test(genre) ? [null, n(d[2])]
+        : /^FitB?V$/.test(genre) ? [n(d[2]), null] : genre === 'FitR' ? [n(d[2]), n(d[5])] : [null, null];
+      return x === null && y === null ? 'haut' : { x, y };
     }
 
+    // Suit une destination PDF.js du fichier `source` ; → true si la page est affichée
     async function suivre(source, dest) {
+      const mon = ++jeton;
       try {
-        const i = await cible(source.doc, dest);
+        const d = typeof dest === 'string' ? await source.doc.getDestination(dest) : dest;
+        const ref = Array.isArray(d) ? d[0] : null;
+        const i = ref && typeof ref === 'object' ? await source.doc.getPageIndex(ref) : Number.isInteger(ref) ? ref : -1;
+        if (mon !== jeton) return false;
         const n = ctx.modele.liste.findIndex(p => p.source === source && p.index === i);
-        if (n >= 0) { ctx.aller(n + 1); return; }
-      } catch { /* destination illisible : même message */ }
+        if (n >= 0) { ctx.aller(n + 1, endroit(d)); return true; }
+      } catch { if (mon !== jeton) return false; /* destination illisible : même message */ }
       ctx.message('La page visée par ce lien n\'est pas dans le document.', true);
+      return false;
     }
 
     async function texte(feuille, p, vue) {
@@ -109,7 +119,7 @@
       liens(feuille, entree, p, base).catch(erreur);
     }
 
-    return { poser };
+    return { poser, suivre, annuler() { jeton++; } };
   }
 
   MPDS.pdfLecture = { creer, adresse };
