@@ -88,3 +88,30 @@ test('EPUB : les lignes « # » d\'un bloc de code ne sont pas décalées, les v
   });
   expect(md).toBe('# code\n\n## Un\n\n###### Cinq *fort*\n\n###### Six\n\n```\n# commentaire\n## autre\nx = 1\n```\n');
 });
+
+// Quand l'analyse XML échoue, le repli en text/html ne doit pas non plus perdre le chapitre à cause d'un <title/>
+test('chapitre qui ne s\'analyse pas en XML (BOM, &nbsp; sans DTD, DOCTYPE html, sans espace de noms) avec <title/> : contenu conservé', async ({ page }) => {
+  const mds = await page.evaluate(async () => {
+    const NS = ' xmlns="http://www.w3.org/1999/xhtml"';
+    const corps = '<body><h1>Chapitre</h1><p>Texte important.</p></body></html>';
+    const cas = [
+      '﻿<?xml version="1.0" encoding="utf-8"?><html' + NS + '><head><title/></head>' + corps,
+      '<?xml version="1.0"?><html' + NS + '><head><title/><script src="a.js"/><style type="text/css"/></head>' + corps.replace('important', 'important&nbsp;ici'),
+      '<?xml version="1.0"?><!DOCTYPE html><html' + NS + '><head><title/></head>' + corps.replace('important', 'important&nbsp;ici'),
+      '<?xml version="1.0"?><html><head><title/></head>' + corps,
+    ];
+    const out = [];
+    for (const [i, x] of cas.entries()) {
+      const zip = new JSZip();
+      zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+      zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+      zip.file('a.xhtml', x);
+      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], `xml${i}.epub`)]);
+      const r = resultats.find(y => y.nom === `xml${i}.epub`);
+      out.push(r ? r.md : document.querySelector('.journal-item:last-child .journal-msg').textContent);
+    }
+    return out;
+  });
+  for (const md of mds) expect(md).toMatch(/^## Chapitre\n\nTexte important/m);
+  for (const md of mds) expect(md).not.toContain('<');
+});

@@ -12,7 +12,7 @@ const extOf    = nom => (nom.match(/\.[^.]+$/) || [''])[0].toLowerCase();
 const baseName = nom => nom.replace(/\.[^.]+$/, '');
 
 function ecapperCellule(s) {
-  return sansLienDangereux(String(s ?? '')).replace(/\|/g, '\\|').replace(/\n+/g, '<br>').replace(/\r/g, '').trim();
+  return String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, '<br>').replace(/\r/g, '').trim();
 }
 
 function construireTableMd(rows) {
@@ -68,9 +68,10 @@ function desescaperXml(s) {
 // espaces et caractères de contrôle dans le schéma (« java\tscript: »).
 const lienDangereux = href => /^(javascript|vbscript|data):/i.test(String(href || '').replace(/[\x00-\x20]/g, ''));
 
-// Même règle pour du Markdown déjà écrit (cellule, texte de diapositive ou de courriel, qui peuvent contenir
-// « [x](javascript:…) » tel quel) : le lien ou l'image est remplacé par son texte.
-const sansLienDangereux = md => md.replace(/!?\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)/g, (m, texte, cible) => lienDangereux(cible.trim().replace(/^<|[\s>].*$/s, '')) ? texte : m);
+// Texte brut (cellule CSV ou Excel, texte de diapositive, corps texte d'un courriel) recopié dans le Markdown :
+// « [ » « ] » « < » échappés, il ne peut former ni lien, ni image, ni lien automatique, ni définition de référence.
+// Une barre oblique inverse qui précède l'un d'eux (ou une autre barre) est doublée, sinon elle annulerait l'échappement.
+const echapperLiens = s => String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]/g, '\\$&');
 
 // Extension de fichier d'une image d'après son type MIME (image/jpeg → jpg)
 function extensionImage(type) {
@@ -175,7 +176,7 @@ async function convTableur(ab, nom) {
   for (const sheetName of wb.SheetNames) {
     const rows = lignesFeuille(wb.Sheets[sheetName]);
     blocs.push(`\n## Feuille : ${sheetName}\n`);
-    blocs.push(rows.length ? construireTableMd(rows) : '_(feuille vide)_');
+    blocs.push(rows.length ? construireTableMd(rows.map(r => r.map(echapperLiens))) : '_(feuille vide)_');
   }
   return blocs.join('\n') + '\n';
 }
@@ -187,7 +188,7 @@ async function convCsv(ab, nom) {
   const result = Papa.parse(texte, { delimiter: sep, skipEmptyLines: true, header: false });
   const rows   = result.data;
   if (!rows.length) return `# ${baseName(nom)}\n\n_(fichier vide)_\n`;
-  return `# ${baseName(nom)}\n\n${construireTableMd(rows)}\n`;
+  return `# ${baseName(nom)}\n\n${construireTableMd(rows.map(r => r.map(echapperLiens)))}\n`;
 }
 
 // ---- PowerPoint (.pptx) ----
@@ -247,7 +248,7 @@ async function ordreDiapos(zip) {
 // <a:t(\s…)?> et non <a:t…> : ne pas confondre avec <a:tab/>, <a:tbl>, <a:tc>, <a:tr>.
 function texteParagraphePptx(p) {
   const runs = p.replace(/<a:br\b[^>]*\/>/g, '<a:t> </a:t>').match(/<a:t(?:\s[^>]*)?>[\s\S]*?<\/a:t>/g) || [];
-  return sansLienDangereux(desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim());
+  return echapperLiens(desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim());
 }
 
 const paragraphesPptx = xml => xml.match(/<a:p[ >][\s\S]*?<\/a:p>/g) || [];
@@ -669,6 +670,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, sansLienDangereux, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, echapperLiens, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();

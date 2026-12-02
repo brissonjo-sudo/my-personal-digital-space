@@ -815,8 +815,8 @@ function partiesMime(brut, acc = [], profondeur = 0) {
 // Fichiers extraits : « image », ou « fichier » s'il y a des pièces jointes (courriel)
 const motFichiers = fichiers => fichiers.some(f => f.chemin.startsWith('pieces-jointes/')) ? 'fichier' : 'image';
 
-// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses, # et ? encodés)
-const lienFichier = chemin => encodeURI(chemin).replace(/[()#?]/g,c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses, # et apostrophe encodés ; « ? » ne peut pas s'y trouver, voir « nom sûr »)
+const lienFichier = chemin => encodeURI(chemin).replace(/[()#']/g,c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
 // .eml → Markdown : en-têtes, corps (HTML de préférence, via convHtml), images
 // intégrées (cid:) et pièces jointes extraites dans pieces-jointes/<document>/
@@ -871,7 +871,7 @@ async function convEml(ab, nom, ctx) {
     corps = r.md.trim();
     imagesHtml = r.images;
   } else if (texte !== null) {
-    corps = sansLienDangereux(texte.trim());
+    corps = echapperLiens(texte.trim());
   }
 
   const champ = (titre, cle) => entetes[cle] ? [`- **${titre} :** ${echapperMd(decoderEntete(entetes[cle]).trim())}`] : [];
@@ -906,10 +906,13 @@ async function convEpub(ab, nom, ctx) {
   const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [];
   for (const chemin of ordre) {
     // XHTML d'abord : en text/html, un <title/>, <script/> ou <style/> auto-fermant n'est pas fermé et avale la suite
-    // du chapitre. Fichier mal formé (&nbsp;, <br> non fermé…) : analyse tolérante en text/html.
-    const brut = await zip.file(chemin).async('text');
+    // du chapitre. Fichier mal formé (BOM, &nbsp; sans DTD, pas d'espace de noms…) : analyse tolérante en text/html,
+    // après avoir ouvert et refermé ces trois éléments pour la même raison.
+    const brut = (await zip.file(chemin).async('text')).replace(/^\uFEFF/, '');
     let doc = new DOMParser().parseFromString(brut, 'application/xhtml+xml');
-    if (doc.querySelector('parsererror') || !doc.body) doc = new DOMParser().parseFromString(brut, 'text/html');
+    if (doc.querySelector('parsererror') || !doc.body) {
+      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>'), 'text/html');
+    }
     doc.querySelectorAll('script, style').forEach(e => e.remove());
     // Titres sous celui du livre (h1 → h2…), dans le DOM : une ligne « # » d'un bloc de code ne doit pas bouger
     for (const h of doc.querySelectorAll('h1, h2, h3, h4, h5')) {

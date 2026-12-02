@@ -173,3 +173,22 @@ test('nom de pièce jointe avec « # » : lien complet, et l\'aperçu retrouve l
   expect(r.href).toBe('pieces-jointes/pv/plan%20%232.png');
   expect(r.trouvee).toBe(true);
 });
+
+test('apostrophe dans un nom d\'image intégrée (src=\'cid:…\') : lien complet, image retrouvée', async ({ page }) => {
+  const eml = [
+    'From: a@mairie.fr', 'Subject: PV', 'Content-Type: multipart/related; boundary="int"', '',
+    '--int', 'Content-Type: text/html; charset=utf-8', '', '<p><img src=\'cid:p@m\' alt="Plan"></p>',
+    '--int', 'Content-Type: image/png', 'Content-Transfer-Encoding: base64', 'Content-ID: <p@m>',
+    'Content-Disposition: inline; filename="l\'image.png"', '',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    '--int--', '',
+  ].join('\r\n');
+  const r = await page.evaluate(async eml => {
+    await traiterFichiers([Fab.texte('apo.eml', eml)]);
+    const { md, images } = resultats[0];
+    const href = /!\[Plan\]\(([^)]*)\)/.exec(md)[1];
+    return { href, trouvee: !!MPDS.markdown.image(href, images) };
+  }, eml);
+  expect(r.href).toBe('pieces-jointes/apo/l%27image.png');
+  expect(r.trouvee).toBe(true);
+});

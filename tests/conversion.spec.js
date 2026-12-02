@@ -191,20 +191,50 @@ test('Vider réinitialise le journal et les résultats', async ({ page }) => {
   expect(await page.evaluate(() => resultats.length)).toBe(0);
 });
 
-test('liens javascript: neutralisés dans les cellules CSV, le texte PowerPoint et le courriel en texte brut', async ({ page }) => {
+test('liens javascript: dans les cellules CSV/Excel, le texte PowerPoint et le courriel : aucune cible dangereuse, même contournée', async ({ page }) => {
   const r = await page.evaluate(async () => {
-    const piege = '[x](javascript:alert(1)) et ![i](data:text/html;AAAA) mais [ok](https://a.fr)';
-    const eml = 'From: a@b.fr\r\nSubject: t\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nCliquez ' + piege + '\r\n';
-    const pptx = await Fab.pptx('p.pptx', [{ formes: [Fab.pptxTitre('T'), Fab.pptxZone([piege]), Fab.pptxTableau([['c'], [piege]])] }]);
-    await traiterFichiers([Fab.texte('t.csv', 'A\n' + piege + '\n'), Fab.texte('m.eml', eml), pptx]);
-    return resultats.map(x => x.md);
+    const charges = [
+      '[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x]( \tjavascript:alert(1))', '[x](<java\tscript:alert(1)>)',
+      '[x](&#106;avascript:alert(1))', '[x](&#x6A;avascript:alert(1))', '[x](javascript&colon;alert(1))',
+      '<javascript:alert(1)>', '<JaVaScRiPt:alert(1)>', '[x](data:text/html;base64;PHNjcmlwdD4=)', '[x](vbscript:msgbox(1))',
+      '[x](javascript:alert((1)))', '![i](javascript:alert(1))', '[a [b] c](javascript:alert(1))', '[a\\]b](javascript:alert(1))',
+      '[a\\\\](javascript:alert(1))', 'a\\[x\\](javascript:alert(1))', '[x](javascript:alert(1) "t")', '[![i](a.png)](javascript:alert(1))', '[x][r] [r]: javascript:alert(1)',
+    ];
+    await MPDS.markdown.jetons('x');   // charge marked
+    // rendu par marked.parse, sans aucun assainissement ; cibles résolues comme le ferait un navigateur
+    const dangereux = md => {
+      const d = new DOMParser().parseFromString(window.marked.parse(md), 'text/html');
+      return [...d.querySelectorAll('a[href], img[src]')].map(e => e.getAttribute('href') || e.getAttribute('src'))
+        .filter(h => /^(javascript|vbscript|data):/i.test(new DOMParser().parseFromString('<a href="' + h.replace(/"/g, '&quot;') + '">', 'text/html').querySelector('a').href.replace(/[\x00-\x20]/g, '')));
+    };
+    const mauvais = [];
+    for (const c of charges) {
+      const eml = 'From: a@b.fr\r\nSubject: t\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nA ' + c + ' B\r\n\r\n[r]: javascript:alert(1)\r\n';
+      const pptx = await Fab.pptx('p.pptx', [{ formes: [Fab.pptxTitre('T'), Fab.pptxZone(['A ' + c + ' B', '[r]: javascript:alert(1)']), Fab.pptxTableau([['c'], [c]])] }]);
+      resultats = [];
+      await traiterFichiers([Fab.texte('t.csv', 'H\n"A ' + c.replace(/"/g, '""') + ' B"\n'), Fab.texte('m.eml', eml), pptx]);
+      if (resultats.length !== 3) mauvais.push('3 résultats attendus : ' + c);
+      for (const x of resultats) if (dangereux(x.md).length) mauvais.push(x.nom + ' : ' + c);
+    }
+    // texte normal avec crochets, chevrons et barres obliques : affiché à l'identique dans l'aperçu
+    const normal = 'Voir [1] et [note] puis <b> dans C:\\dossier\\fichier.txt et a\\[b';
+    resultats = [];
+    await traiterFichiers([Fab.texte('n.csv', 'H\n"' + normal + '"\n'), Fab.texte('n.eml', 'From: a@b.fr\r\nSubject: t\r\nContent-Type: text/plain\r\n\r\n' + normal + '\r\n'),
+      await Fab.pptx('n.pptx', [{ formes: [Fab.pptxTitre('T'), Fab.pptxZone([normal])] }])]);
+    const affiches = [];
+    for (const x of resultats) {
+      const { fragment } = await MPDS.markdown.dom(x.md, []);
+      const z = document.createElement('div'); z.append(fragment);
+      affiches.push(z.textContent.includes(normal));
+    }
+    // 100 000 crochets : temps linéaire
+    const t0 = performance.now();
+    echapperLiens('['.repeat(100000));
+    return { mauvais, affiches, ms: performance.now() - t0 };
   });
-  expect(r).toHaveLength(3);
-  for (const md of r) {
-    expect(md).not.toMatch(/javascript:|data:text/i);
-    expect(md).toContain('[ok](https://a.fr)');
-    expect(md).toContain('x et i mais');
-  }
+  expect(r.mauvais).toEqual([]);
+  expect(r.affiches).toEqual([true, true, true]);
+  expect(r.ms).toBeLessThan(200);
 });
 
 test('« Vider » pendant une conversion : le résultat tardif est écarté et ne prend pas le nom d\'un autre', async ({ page }) => {
