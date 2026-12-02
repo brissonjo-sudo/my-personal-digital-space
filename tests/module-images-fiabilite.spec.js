@@ -73,9 +73,9 @@ test('canvas refusé par le navigateur (image trop grande) : message clair, pas 
   expect(r).toBe('Image : Encodage impossible : image trop grande pour ce navigateur.');
 });
 
-const AVIS_ANIMATION = 'Image animée : seule la première image est gardée (pas d\'animation).';
+const AVIS_ANIMATION = 'Image animée : L\'animation est supprimée, une seule image fixe est conservée.';
 
-test('animations : APNG et WebP animé réencodés → avis « première image seulement » ; absent sinon', async ({ page }) => {
+test('animations : APNG et WebP animé réencodés → avis « animation supprimée » ; absent sinon', async ({ page }) => {
   const r = await page.evaluate(async () => {
     const { apng, anime, webpFixe } = await Fab.animees();
     const traiter = (o, nom, reglages) => MPDS.imgTraitement.traiter(new File([o], nom), reglages);
@@ -100,6 +100,20 @@ test('animations : APNG et WebP animé réencodés → avis « première image s
   // Retrait sans perte d'un APNG : les blocs d'animation sont gardés, l'animation reste, aucun avis à donner
   expect(r.apngMeta).toEqual([]);
   expect(r.apngMetaGardeAnimation).toBe(true);
+});
+
+test('animations : APNG à image de couverture hors animation → avis, image sortie fixe', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { apngCouverture } = await Fab.animees();
+    const t = await MPDS.imgTraitement.traiter(new File([apngCouverture], 'c.png'), { mode: 'reencoder', taille: { mode: 'origine' }, format: 'png', qualite: 0.8 });
+    const o = new Uint8Array(await t.blob.arrayBuffer());
+    return { detection: MPDS.imgMeta.animee(apngCouverture, 'png'), avis: t.avis, type: t.blob.type, acTL: new TextDecoder('latin1').decode(o).includes('acTL'), w: t.w, h: t.h };
+  });
+  expect(r.detection).toBe(true);
+  expect(r.avis).toContain(AVIS_ANIMATION);
+  expect(r.type).toBe('image/png');
+  expect(r.acTL).toBe(false);
+  expect([r.w, r.h]).toEqual([4, 2]);
 });
 
 test('PNG : un eXIf qui contient une position GPS est signalé comme tel', async ({ page }) => {

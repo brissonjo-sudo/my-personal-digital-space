@@ -96,7 +96,7 @@
     message(texteMessage);
   }
 
-  const MODIFIE = 'Texte modifié pendant le calcul : relancez.';
+  const MODIFIE = 'Texte ou réglages modifiés pendant le calcul : relancez.';
 
   // Opération longue (worker) : boutons désactivés pendant le calcul ; l'erreur est affichée, jamais levée
   async function enWorker(bouton, travail) {
@@ -172,9 +172,10 @@
       });
     }
     $('remplacer').addEventListener('click', e => enWorker(e.currentTarget, async () => {
-      const avant = q.source.value;
-      const r = await O().executer('remplacer', [avant, $('motif').value, $('par').value, { regex: $('regex').checked, casse: $('casse').checked }]);
-      if (q.source.value !== avant) { message(MODIFIE, true); return; }   // frappe pendant le calcul : jamais écrasée
+      const entrees = () => [q.source.value, $('motif').value, $('par').value, $('regex').checked, $('casse').checked];
+      const avant = entrees();
+      const r = await O().executer('remplacer', [avant[0], avant[1], avant[2], { regex: avant[3], casse: avant[4] }]);
+      if (entrees().some((v, i) => v !== avant[i])) { message(MODIFIE, true); return; }   // texte ou réglage retouché pendant le calcul : résultat périmé
       if (!r.n) message('Aucune occurrence trouvée.'); else appliquer(r.texte, `${nombre.format(r.n)} remplacement(s).`);
     }));
     $('comparer').addEventListener('click', e => enWorker(e.currentTarget, comparer));

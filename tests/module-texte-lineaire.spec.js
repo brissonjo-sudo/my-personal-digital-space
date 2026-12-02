@@ -93,7 +93,7 @@ test('« Tout remplacer » : un texte modifié pendant le calcul n\'est pas écr
   await page.locator('#txt-motif').fill('chat'); await page.locator('#txt-par').fill('lapin');
   await page.getByRole('button', { name: 'Tout remplacer', exact: true }).click();
   await zone(page).fill('texte tapé pendant le calcul');
-  await expect(page.locator('#txt-etat')).toHaveText('Texte modifié pendant le calcul : relancez.');
+  await expect(page.locator('#txt-etat')).toHaveText('Texte ou réglages modifiés pendant le calcul : relancez.');
   await expect(zone(page)).toHaveValue('texte tapé pendant le calcul');
   // Sans modification pendant le calcul, le remplacement s'applique toujours
   await page.locator('#txt-motif').fill('tapé'); await page.locator('#txt-par').fill('écrit');
@@ -101,3 +101,24 @@ test('« Tout remplacer » : un texte modifié pendant le calcul n\'est pas écr
   await expect(page.locator('#txt-etat')).toHaveText('1 remplacement(s).');
   await expect(zone(page)).toHaveValue('texte écrit pendant le calcul');
 });
+
+// Même texte, mais un réglage corrigé pendant le calcul : l'ancien résultat ne doit pas être appliqué sous les nouveaux réglages
+for (const [nom, corriger] of [
+  ['« Remplacer par »', page => page.locator('#txt-par').fill('souris')],
+  ['le motif', page => page.locator('#txt-motif').fill('chien')],
+  ['« Expression régulière »', page => page.locator('#txt-regex').check()],
+  ['« Respecter majuscules et minuscules »', page => page.locator('#txt-casse').check()],
+]) {
+  test('« Tout remplacer » : ' + nom + ' corrigé pendant le calcul → rien appliqué', async ({ page }) => {
+    await page.evaluate(() => {
+      const executer = MPDS.texteOutils.executer;
+      MPDS.texteOutils.executer = async (...a) => { const r = await executer(...a); await new Promise(ok => setTimeout(ok, 600)); return r; };
+    });
+    await zone(page).fill('un chat et un chien');
+    await page.locator('#txt-motif').fill('chat'); await page.locator('#txt-par').fill('lapin');
+    await page.getByRole('button', { name: 'Tout remplacer', exact: true }).click();
+    await corriger(page);
+    await expect(page.locator('#txt-etat')).toHaveText('Texte ou réglages modifiés pendant le calcul : relancez.');
+    await expect(zone(page)).toHaveValue('un chat et un chien');
+  });
+}

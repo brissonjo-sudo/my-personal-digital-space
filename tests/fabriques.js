@@ -331,7 +331,10 @@
     const bloc = (type, d) => [...octetsDe(type), ...le(d.length, 4), ...d, ...(d.length & 1 ? [0] : [])];
     const corps = [...octetsDe('WEBP'), ...bloc('VP8X', [0x02, 0, 0, 0, ...le(3, 3), ...le(1, 3)]), ...bloc('ANIM', [0, 0, 0, 0, 0, 0]),
       ...bloc('ANMF', [...le(0, 3), ...le(0, 3), ...le(3, 3), ...le(1, 3), ...le(100, 3), 0, ...image])];
-    return { apng, anime: coller(octetsDe('RIFF'), le(corps.length, 4), corps), webpFixe: webp };
+    // APNG à image par défaut hors animation : IDAT (couverture) AVANT le premier fcTL
+    const apngCouverture = coller(png.subarray(0, 33), blocPng('acTL', u32(1, 0)), idat, fctl(0),
+      blocPng('fdAT', [...u32(1), ...idat.subarray(8, idat.length - 4)]), png.subarray(png.length - 12));
+    return { apng, apngCouverture, anime: coller(octetsDe('RIFF'), le(corps.length, 4), corps), webpFixe: webp };
   }
 
   // PNG 4 × 2 avec un bloc eXIf par argument ; chaque eXIf est une liste d'entrées [étiquette, valeur] (0x0112 : orientation, 0x8825 : GPS)
