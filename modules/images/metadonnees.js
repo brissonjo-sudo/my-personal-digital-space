@@ -63,8 +63,7 @@
       if (e + 12 > t.length) break;
       const tag = u16(e);
       if (tag === 0x0112 && !info.vu) {   // la PREMIÈRE entrée compte (le navigateur ignore les suivantes) ; la lecture continue pour le GPS
-        info.vu = true;
-        const v = u16(e + 8); if (v >= 1 && v <= 8) info.orientation = v;
+        const v = u16(e + 8); if (v >= 1 && v <= 8) { info.orientation = v; info.vu = true; }   // une valeur invalide ne compte pas
       }
       if (tag === 0x8825) info.gps = true;
     }
@@ -107,7 +106,7 @@
         if (!court || d.length > n || (jfif && (d[12] || d[13]))) retires.add(jfif ? 'vignette ou données ajoutées (JFIF)' : 'données ajoutées (Adobe)');
       } else if (technique(m) || appGarde(m, d)) garde.push(o.subarray(p, fin));
       else if ((m >= 0xE0 && m <= 0xEF) || m === 0xFE) {
-        if (m === 0xE1 && commence(d, 'Exif\0')) lireExif(d.subarray(6), info);
+        if (m === 0xE1 && commence(d, 'Exif\0') && !info.app1) { info.app1 = true; lireExif(d.subarray(6), info); }   // seul le premier APP1 Exif compte
         retires.add(nomSegment(m, d));
       } else throw illisible();
       p = fin;

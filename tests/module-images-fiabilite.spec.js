@@ -111,7 +111,8 @@ test('PNG : un eXIf qui contient une position GPS est signalé comme tel', async
 });
 
 // Deux orientations (3 puis 1) : le navigateur applique la première, et le fichier produit doit avoir le même aspect
-for (const [nom, exifs] of [['deux blocs eXIf (3 puis 1)', [[[0x0112, 3]], [[0x0112, 1]]]], ['deux entrées 0x0112 dans un eXIf (3 puis 1)', [[[0x0112, 3], [0x0112, 1]]]]]) {
+for (const [nom, exifs] of [['deux blocs eXIf (3 puis 1)', [[[0x0112, 3]], [[0x0112, 1]]]], ['deux entrées 0x0112 dans un eXIf (3 puis 1)', [[[0x0112, 3], [0x0112, 1]]]],
+  ['une orientation invalide (0) puis 3', [[[0x0112, 0], [0x0112, 3]]]], ['une orientation invalide (9) puis 6', [[[0x0112, 9], [0x0112, 6]]]]]) {
   test(`PNG avec ${nom} : même aspect que l'affichage`, async ({ page }) => {
     const r = await page.evaluate(async exifs => {
       const f = await Fab.pngExifs('d.png', ...exifs);
