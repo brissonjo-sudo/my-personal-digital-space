@@ -53,7 +53,7 @@
     function enchainer(fichiers) {
       const k = ++numero;
       arrivees = arrivees.then(async () => {
-        await Promise.all(remplacements);
+        while (remplacements.size) await Promise.all(remplacements);   // un remplacement lancé pendant l'attente compte aussi
         if (k <= seuil) return null;
         return modele.liste.length ? ajouter(fichiers) : ctx.ouvrirTous(fichiers);
       }).catch(messageErreur);

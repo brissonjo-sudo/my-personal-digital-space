@@ -1036,3 +1036,25 @@ test('« Ouvrir un PDF » choisi après deux dépôts en attente : le fichier ch
   await expect(page.locator('.pdf-mini')).toHaveCount(1);
   await expect(page.locator('#pdf-nom')).toHaveText('xchoisi.pdf');
 });
+
+test('deux « Ouvrir un PDF » avec un dépôt entre les deux : le dernier fichier choisi s\'ouvre, le dépôt est abandonné', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await page.evaluate(() => {   // lecture de chaque fichier choisi retenue jusqu'à son feu
+    const lireOctets = File.prototype.arrayBuffer, feux = {};
+    for (const n of ['xun.pdf', 'xdeux.pdf']) feux[n] = new Promise(r => { window['__feu_' + n.slice(0, -4)] = r; });
+    File.prototype.arrayBuffer = function () { return feux[this.name] ? feux[this.name].then(() => lireOctets.call(this)) : lireOctets.call(this); };
+  });
+  await choisir(page, 'xun.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « xun.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await choisir(page, 'xdeux.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « xdeux.pdf »');
+  await page.evaluate(() => __feu_xun());
+  await page.waitForTimeout(800);
+  await page.evaluate(() => __feu_xdeux());
+  await expect(page.locator('#pdf-nom')).toHaveText('xdeux.pdf');
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect(page.locator('#pdf-nom')).toHaveText('xdeux.pdf');
+});
