@@ -64,7 +64,7 @@ test('une page d\'erreur visitée ne remplace pas l\'application hors-ligne', as
 // L'ancien outil (même origine github.io) purge à son activation les caches qui ne sont pas les siens.
 // Fichiers qui doivent revenir dans notre cache, dont ceux qu'aucun chargement de page ne demande (worker, pdf-lib, marked)
 const RECONSTITUES = ['mammoth.browser.min.js', 'pdf.min.js', 'pdf.worker.min.js', 'xlsx.full.min.js', 'pdf-lib.min.js', 'marked.umd.js', 'icone.svg', 'manifest.webmanifest'];
-// (expect.poll : un prédicat async de waitForFunction est vu « vrai » aussitôt, sans attendre la promesse)
+// (expect.poll : waitForFunction attend bien la promesse d'un prédicat async, mais accepte sa valeur même fausse, sans réessayer)
 const reconstitue = page => expect.poll(() => page.evaluate(async ([c, fichiers]) => {
   const u = (await (await caches.open(c)).keys()).map(r => r.url);
   return fichiers.every(f => u.some(x => x.endsWith(f)));

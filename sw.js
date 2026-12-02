@@ -159,7 +159,7 @@ self.addEventListener('fetch', event => {
         const chemin = new URL(req.url).pathname, racine = new URL('./', self.registration.scope).pathname;
         if (reseau.ok && (chemin === racine || chemin === racine + 'index.html')) {
           const cache = await caches.open(VERSION);
-          cache.put('./index.html', reseau.clone());
+          await cache.put('./index.html', reseau.clone());   // avant remplir : sinon il la reprendrait du cache HTTP, peut-être périmée
           event.waitUntil(remplir(cache).catch(() => {}));
         }
         return reseau;
