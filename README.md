@@ -11,7 +11,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | 📝 **Convertir** : documents bureautiques → Markdown | ✅ disponible |
 | 📝 **Convertir** : Markdown → Word (`.docx`) ou PDF (impression), aperçu mis en forme | ✅ disponible |
 | 📑 **PDF** : visionneuse (pages, miniatures, zoom) | ✅ disponible |
-| 📑 **PDF** : gérer les pages (pivoter, supprimer, réordonner, extraire, enregistrer) ; **mode fusion** (« Fusionner des PDF ») : les PDF glissés à la chaîne s'ajoutent au lieu de remplacer le document, et leur ordre se choisit sur une planche de petites miniatures, par fichier ou par page | ✅ disponible |
+| 📑 **PDF** : gérer les pages (tout sélectionner, pivoter, supprimer, réordonner, extraire, enregistrer) ; « Fermer » vide l'écran ; **liseuse par défaut** possible (voir « Hors ligne ») ; **mode fusion** (« Fusionner des PDF ») : les PDF glissés à la chaîne s'ajoutent au lieu de remplacer le document, et leur ordre se choisit sur une planche de petites miniatures, par fichier ou par page | ✅ disponible |
 | 📑 **PDF** : annoter (surligneur, texte, dessin, gomme, annuler/rétablir), figé dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : signer (dessin ou image au fond retiré ; enregistrable sur l'appareil, chiffrée par une phrase secrète) et tamponner (10 tampons), figés dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : caviarder (zones tracées à la main, posées par recherche d'un mot ou sur les données personnelles repérées : e-mail, téléphone, NIR, IBAN, plaque ; la page caviardée devient une image : le texte masqué n'existe plus dans le fichier) | ✅ disponible |
@@ -148,6 +148,7 @@ Les **images** des documents sont enregistrées à côté du Markdown, dans `ima
 - ✅ **Markdown → Word (.docx) ou PDF** : un `.md`, un texte collé ou un document converti, mis en forme
 - ✅ **En-tête Obsidian** (case à cocher) : propriétés `title`, `source` et `date` en tête de chaque `.md`, choix mémorisé
 - ✅ **Hors ligne** : après une première visite, l'outil fonctionne sans connexion, et peut s'installer comme une application
+- ✅ **Liseuse PDF par défaut** (Chrome ou Edge sur ordinateur) : installer MPDS (icône d'installation dans la barre d'adresse), puis clic droit sur un PDF → *Ouvrir avec* → MPDS, et cocher « Toujours » pour en faire la liseuse par défaut. Au premier fichier, le navigateur demande d'autoriser MPDS à ouvrir les PDF. Plusieurs PDF ouverts ensemble sont réunis en un seul document. Non disponible sur téléphone, Firefox ni Safari. Impression, copie de texte, signets et liens ne sont pas encore pris en charge.
 - ✅ **Interface fluide**, même pendant la conversion de gros tableurs
 - ✅ **Encodage détecté automatiquement** (UTF-8, UTF-16, Windows-1252) pour les CSV et TXT
 - ✅ **Formats LibreOffice** (`.odt`, `.ods`, `.odp`) au même titre que Microsoft Office

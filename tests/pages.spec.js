@@ -570,3 +570,84 @@ test('miniature pivotée pendant son premier rendu : redessinée à la bonne rot
   await page.evaluate(() => window.__vert());
   await page.waitForFunction(() => { const c = document.querySelector('.pdf-mini canvas'); return c && c.width > c.height; }, null, { timeout: 5000 });
 });
+
+// ---- Fermer, tout (dé)sélectionner, liseuse par défaut ----
+test('fermer : retour à l\'écran vide ; garde-fou des modifications ; rouvrir ensuite', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await bouton(page, 'Pivoter à droite').click();
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.dismiss(); });
+  await bouton(page, 'Fermer').click();
+  await expect.poll(() => dialogues.length).toBe(1);                        // refusé : le travail en cours reste
+  expect(dialogues[0]).toContain('Fermer le document et les perdre');
+  await expect(page.locator('#pdf-nom')).toHaveText('a.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  page.removeAllListeners('dialog');
+  page.on('dialog', d => d.accept());
+  await bouton(page, 'Fermer').click();
+  await expect(page.locator('.pdf-module')).toHaveAttribute('data-etat', 'vide');
+  await expect(page.locator('#pdf-vide')).toBeFocused();
+  await expect(page.locator('.pdf-mini')).toHaveCount(0);
+  await expect(page.locator('#pdf-canvas')).toHaveCount(0);
+  await expect(page.locator('#pdf-outils')).toBeHidden();
+  await expect(bouton(page, 'Fermer')).toBeHidden();
+  await expect(bouton(page, 'Enregistrer le PDF')).toBeDisabled();
+  await expect(page.locator('#pdf-modif')).toHaveText('');
+  await ouvrirDoc(page, 'b.pdf', 1);
+  await expect(page.locator('#pdf-nom')).toHaveText('b.pdf');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Page 1']);
+});
+
+test('fermer en mode fusion : l\'ajout en cours et les PDF en attente n\'arrivent pas ; le mode reste actif', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await deposer(page, [['a.pdf', 2]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['attente.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+  page.on('dialog', d => d.accept());
+  await bouton(page, 'Fermer').click();
+  await expect(page.locator('.pdf-module')).toHaveAttribute('data-etat', 'vide');
+  await page.evaluate(() => __lacher());
+  await page.waitForTimeout(500);                                          // laisse finir la lecture abandonnée
+  await expect(page.locator('.pdf-mini')).toHaveCount(0);                  // rien n'arrive dans l'écran vide
+  await expect(page.locator('#pdf-etat')).toHaveText('');
+  await deposer(page, [['b.pdf', 1]]);                                      // nouvelle série
+  await expect(page.locator('#pdf-nom')).toHaveText('b.pdf');
+  await deposer(page, [['c.pdf', 1]]);                                      // passe après l'ajout abandonné
+  await expect(page.locator('#pdf-etat')).toContainText('depuis « c.pdf »');
+  await expect(modeFusion(page)).toHaveAttribute('aria-pressed', 'true');
+  expect(await lots(page)).toEqual(['b.pdf:1', 'c.pdf:1']);
+});
+
+test('tout sélectionner, tout désélectionner : cases, boutons, focus, extraire', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await expect(bouton(page, 'Tout sélectionner')).toBeDisabled();
+  await expect(bouton(page, 'Tout désélectionner')).toBeDisabled();
+  await ouvrirDoc(page, 'a.pdf', 3);
+  await expect(bouton(page, 'Tout désélectionner')).toBeDisabled();
+  await bouton(page, 'Tout sélectionner').click();
+  for (const n of [1, 2, 3]) await expect(coche(page, n)).toBeChecked();
+  await expect(bouton(page, 'Tout sélectionner')).toBeDisabled();
+  await expect(bouton(page, 'Tout désélectionner')).toBeFocused();
+  await expect(bouton(page, 'Supprimer')).toBeDisabled();                    // toutes les pages visées
+  expect(textes(await exporter(page, 'Extraire la sélection'))).toEqual(['Page 1', 'Page 2', 'Page 3']);
+  await coche(page, 2).uncheck();
+  await expect(bouton(page, 'Tout sélectionner')).toBeEnabled();
+  await bouton(page, 'Tout désélectionner').click();
+  for (const n of [1, 2, 3]) await expect(coche(page, n)).not.toBeChecked();
+  await expect(bouton(page, 'Tout sélectionner')).toBeFocused();
+  await expect(bouton(page, 'Extraire la sélection')).toBeDisabled();
+  await expect(page.locator('#pdf-modif')).toHaveText('');                  // cocher n'est pas modifier
+});
+
+test('liseuse par défaut : PDF ouverts depuis l\'explorateur (launchQueue), plusieurs réunis', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'launchQueue', { value: { setConsumer(f) { window.__lancer = f; } } }));   // Chromium a le sien, en lecture seule
+  await ouvrirApp(page);
+  await page.evaluate(() => __lancer({ files: ['x.pdf', 'y.pdf'].map(nom => ({ getFile: async () => Fab.pdf(nom, [[{ t: nom, x: 72, y: 700, taille: 48 }]]) })) }));
+  await expect(page).toHaveURL(/#\/pdf$/);
+  await expect(page.locator('#pdf-nom')).toHaveText('x.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['x.pdf', 'y.pdf']);
+});

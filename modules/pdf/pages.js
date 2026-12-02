@@ -71,6 +71,7 @@
         toucher();
       },
       cocher(page, oui) { if (oui) selection.add(page); else selection.delete(page); },
+      toutCocher(oui) { selection.clear(); if (oui) for (const p of liste) selection.add(p); },
     };
   }
 

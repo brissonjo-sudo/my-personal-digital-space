@@ -138,4 +138,6 @@ test('manifeste installable', async ({ page }) => {
   });
   expect(manifeste).toMatchObject({ start_url: './', scope: './', display: 'standalone' });
   expect(manifeste.icons.length).toBeGreaterThan(0);
+  // liseuse par défaut (PWA installée, Chrome et Edge sur ordinateur) : « Ouvrir avec » un PDF
+  expect(manifeste.file_handlers).toEqual([{ action: './', accept: { 'application/pdf': ['.pdf'] } }]);
 });

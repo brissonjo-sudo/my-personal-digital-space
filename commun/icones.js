@@ -24,6 +24,8 @@
     descendre: ['M12 5v14M5 12l7 7 7-7'],
     supprimer: ['M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
     ajouter: ['M12 5v14M5 12h14'],
+    'tout-cocher': ['M4 4h16v16H4z', 'M8 12l3 3 5-6'],
+    'tout-decocher': ['M4 4h16v16H4z'],
     extraire: [DOC, 'M12 18v-6M9.5 14.5L12 12l2.5 2.5'],
     enregistrer: ['M5 3h11l3 3v15H5z', 'M8 3v5h7V3M8 21v-7h8v7'],
     markdown: ['M3 6h18v12H3z', 'M7 15V9l2.5 3L12 9v6M17 9v6m0 0l-2-2m2 2l2-2'],

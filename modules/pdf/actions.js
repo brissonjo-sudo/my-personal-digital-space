@@ -1,4 +1,4 @@
-// Module PDF — barre d'actions sur les pages : pivoter, supprimer, monter/descendre, extraire la
+// Module PDF — barre d'actions sur les pages : tout (dé)sélectionner, pivoter, supprimer, monter/descendre, extraire la
 // sélection, enregistrer ; bouton du mode fusion (fusion.js). Dépend de pages.js (modèle) et export.js. Publie
 // MPDS.pdfActions.creer(ctx).
 //   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur) }
@@ -6,6 +6,7 @@
   'use strict';
   // [clé, libellé (= nom accessible), icône, zone : 'pages' (panneau, icône seule) ou 'doc' (en-tête, avec libellé), classe]
   const BOUTONS = [
+    ['tout', 'Tout sélectionner', 'tout-cocher', 'pages'], ['aucune', 'Tout désélectionner', 'tout-decocher', 'pages'],
     ['gauche', 'Pivoter à gauche', 'pivoter-gauche', 'pages'], ['droite', 'Pivoter à droite', 'pivoter-droite', 'pages'],
     ['monter', 'Monter la page', 'monter', 'pages'], ['descendre', 'Descendre la page', 'descendre', 'pages'],
     ['supprimer', 'Supprimer', 'supprimer', 'pages'], ['extraire', 'Extraire la sélection', 'extraire', 'pages'],
@@ -39,6 +40,8 @@
       b.monter.disabled = !ouvert || occupe || cur <= 1;
       b.descendre.disabled = !ouvert || occupe || cur >= n;
       b.extraire.disabled = occupe || modele.selection.size === 0;
+      b.tout.disabled = !ouvert || occupe || modele.selection.size >= n;
+      b.aucune.disabled = occupe || modele.selection.size === 0;
       modif.textContent = ouvert && modele.modifie ? '● Modifications non enregistrées' : '';
     }
 
@@ -51,6 +54,10 @@
     b.droite.addEventListener('click', agir(() => modele.pivoter(modele.cibles(ctx.courante()), 90)));
     b.supprimer.addEventListener('click', agir(() => modele.supprimer(modele.cibles(ctx.courante()))));
     const deplacer = sens => () => { const c = ctx.courante(); modele.deplacer(modele.liste[c - 1], c - 1 + sens); ctx.rafraichir({}); };
+    // Le bouton cliqué se désactive : le focus passe à l'autre
+    const cocher = (oui, suivant) => () => { modele.toutCocher(oui); ctx.rafraichir({}); suivant().focus(); };
+    b.tout.addEventListener('click', cocher(true, () => b.aucune));
+    b.aucune.addEventListener('click', cocher(false, () => b.tout));
     b.monter.addEventListener('click', deplacer(-1));
     b.descendre.addEventListener('click', deplacer(1));
     // Compresser : panneau sous l'en-tête (compression.js)
