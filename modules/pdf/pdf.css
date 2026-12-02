@@ -9,9 +9,9 @@
   html.pdf-imprime, html.pdf-imprime body { background: #fff !important; min-height: 0; margin: 0; padding: 0; }
   html.pdf-imprime body > :not(#pdf-impression) { display: none !important; }
   html.pdf-imprime #pdf-impression { display: block; }
-  .pdf-feuille { display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 4mm; overflow: hidden; break-after: page; }
-  .pdf-feuille:last-child { break-after: auto; }
-  .pdf-feuille img { max-width: 100%; max-height: 100%; }
+  #pdf-impression .pdf-impression-feuille { display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 4mm; overflow: hidden; break-after: page; }
+  #pdf-impression .pdf-impression-feuille:last-child { break-after: auto; }
+  #pdf-impression .pdf-impression-feuille img { max-width: 100%; max-height: 100%; }
 }
 
 /* ---- En-tête : document, navigation, actions ---- */

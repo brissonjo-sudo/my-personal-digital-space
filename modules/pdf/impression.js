@@ -40,7 +40,7 @@
       const cle = l.toFixed(1) + 'mm ' + h.toFixed(1) + 'mm';
       if (!tailles.has(cle)) tailles.set(cle, 'pdf-page-' + tailles.size);
       const feuille = document.createElement('div');
-      feuille.className = 'pdf-feuille';
+      feuille.className = 'pdf-impression-feuille';
       feuille.style.setProperty('page', tailles.get(cle));
       feuille.style.width = l.toFixed(1) + 'mm';
       feuille.style.height = (h - 0.5).toFixed(1) + 'mm';   // un arrondi au-dessus de la page créerait une page blanche

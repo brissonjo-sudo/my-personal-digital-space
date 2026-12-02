@@ -666,7 +666,7 @@ const intercepterImpression = page => page.evaluate(() => {
     };
     window.__impressions.push({
       titre: document.title, classe: document.documentElement.classList.contains('pdf-imprime'),
-      feuilles: [...document.querySelectorAll('#pdf-impression .pdf-feuille')].map(f => [f.style.width, f.style.height, f.style.getPropertyValue('page')]),
+      feuilles: [...document.querySelectorAll('#pdf-impression .pdf-impression-feuille')].map(f => [f.style.width, f.style.height, f.style.getPropertyValue('page')]),
       images: [...document.querySelectorAll('#pdf-impression img')].map(i => [i.naturalWidth, i.naturalHeight, sombres(i)]),
       regles: document.getElementById('pdf-impression-pages').textContent,
     });
