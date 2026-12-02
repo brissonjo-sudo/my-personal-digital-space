@@ -45,7 +45,8 @@
     }
 
     // Arrivées du mode, à la chaîne : chacune attend la précédente, ouverture comprise (un PDF glissé pendant que le
-    // premier s'ouvre s'y ajoute au lieu de l'annuler). Un document ouvert exprès (remplacer) annule celles en attente.
+    // premier s'ouvre s'y ajoute au lieu de l'annuler). Un document ouvert exprès (remplacer) annule celles en attente,
+    // mais seulement quand il remplace effectivement l'ancien (abandonner) : une ouverture refusée ou ratée n'y touche pas.
     let arrivees = Promise.resolve(), remplacements = 0;
     function enchainer(fichiers) {
       const r = remplacements;
@@ -55,9 +56,8 @@
       }).catch(messageErreur);
     }
     function remplacer(ouvrir) {
-      remplacements++;
-      const p = ouvrir();
-      arrivees = p.catch(() => {});   // l'erreur va à l'appelant ; la chaîne continue
+      const p = ouvrir(() => remplacements++);
+      arrivees = Promise.all([arrivees, p.catch(() => {})]);   // l'erreur va à l'appelant ; la chaîne continue
       return p;
     }
 

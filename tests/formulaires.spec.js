@@ -383,3 +383,22 @@ test('champ à cases : une lettre par case à l\'écran, sans défilement une fo
   await expect(champ(page, 'siret')).toHaveValue('12345678901234');
   expect(parseFloat(await champ(page, 'siret').evaluate(e => getComputedStyle(e).fontSize))).toBeGreaterThan(8);
 });
+
+test('supprimer toutes les pages du PDF à formulaire dans un lot : le bandeau et sa réinitialisation disparaissent', async ({ page }) => {
+  await page.evaluate(() => MPDS.envoyer(Fab.pdf('simple.pdf', [[{ t: 'Rien', x: 72, y: 700 }]]), 'pdf'));
+  await expect(page.locator('#pdf-canvas')).toBeVisible();
+  await bouton(page, 'Fusionner des PDF').click();
+  await page.locator('#pdf-ajout').setInputFiles({ name: 'form.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await formulaire()) });
+  await expect(bandeau(page)).toContainText('6 champs');
+  await expect(page.locator('#pdf-form-reinit')).toBeVisible();
+  await page.locator('.pdf-mini[data-page="1"]').click();                 // la page affichée n'est pas celle du formulaire : aucune repose de couche
+  await page.getByLabel('Sélectionner la page 2').check();
+  // le bandeau est mis à jour dans le geste même, sans attendre le rendu de la page affichée
+  expect(await page.evaluate(() => {
+    document.getElementById('pdf-act-supprimer').click();
+    return document.getElementById('pdf-bandeau-form').hidden;
+  })).toBe(true);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect(bandeau(page)).toBeHidden();
+  await expect(page.locator('#pdf-form-reinit')).toBeHidden();
+});

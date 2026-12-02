@@ -930,3 +930,46 @@ test('fichier supprimé pendant la pose de la couche formulaire : aucune erreur 
   await page.waitForTimeout(1200);                                          // un rejet non rattrapé ferait échouer le test (pageerror)
   await expect(page.locator('.pdf-mini')).toHaveCount(1);
 });
+
+// ---- Arrivées en attente du mode fusion : seule un remplacement effectif ou Fermer les abandonne ----
+// Document modifié, mode fusion : « lent.pdf » se lit (ajout en cours), « b.pdf » attend derrière lui.
+async function deuxDepotsEnAttente(page) {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await bouton(page, 'Pivoter à droite').click();                           // modifications à garder : remplacer demande confirmation
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+}
+test('deux dépôts en attente : « Ouvrir un PDF » refusé ou raté ne fait disparaître aucun des deux', async ({ page }) => {
+  await deuxDepotsEnAttente(page);
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.dismiss(); });
+  const octets = await page.evaluate(async () => [...new Uint8Array(await Fab.pdf('x', [[{ t: 'X', x: 72, y: 700 }]]).arrayBuffer())]);
+  await page.locator('#pdf-fichier').setInputFiles({ name: 'autre.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) });   // refusé
+  await expect.poll(() => dialogues.length).toBe(1);
+  await page.locator('#pdf-fichier').setInputFiles({ name: 'faux.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pas un pdf') });   // raté
+  await expect(page.locator('#pdf-etat')).toContainText('faux.pdf');
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Page 1', 'lent 1', 'b 1']);
+});
+
+for (const [cas, agir] of [
+  ['remplacement accepté', async page => {
+    const octets = await page.evaluate(async () => [...new Uint8Array(await Fab.pdf('x', [[{ t: 'X', x: 72, y: 700 }]]).arrayBuffer())]);
+    await page.locator('#pdf-fichier').setInputFiles({ name: 'neuf.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) });
+    await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  }],
+  ['Fermer', async page => { await bouton(page, 'Fermer').click(); await expect(page.locator('#pdf-vide')).toBeVisible(); }],
+]) {
+  test('deux dépôts en attente : ' + cas + ' les abandonne, sans PDF fantôme', async ({ page }) => {
+    await deuxDepotsEnAttente(page);
+    page.on('dialog', d => d.accept());
+    await agir(page);
+    await page.evaluate(() => __lacher());
+    await page.waitForTimeout(800);
+    await expect(page.locator('.pdf-mini')).toHaveCount(cas === 'Fermer' ? 0 : 1);
+    if (cas !== 'Fermer') await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  });
+}

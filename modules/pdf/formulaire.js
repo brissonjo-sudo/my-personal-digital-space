@@ -183,7 +183,7 @@
       }
     }
 
-    return { detecter, poser, vider() { jeton++; infos = new WeakMap(); majBandeau(); } };
+    return { detecter, poser, maj: majBandeau, vider() { jeton++; infos = new WeakMap(); majBandeau(); } };
   }
 
   MPDS.pdfFormulaire = { creer };

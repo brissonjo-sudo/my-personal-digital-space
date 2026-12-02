@@ -128,6 +128,7 @@
     miniatures.rafraichir();
     annot.purger();   // les commandes d'annulation des pages retirées ne retiennent plus leur fichier
     signets.maj();   // un fichier dont toutes les pages sont retirées perd ses signets
+    formulaire.maj();   // ... et son bandeau formulaire, sans attendre le rendu de la page affichée
     const n = modele.liste.length;
     q.nb.textContent = n === 1 ? '1 page' : n + ' pages';
     majBarre();
@@ -148,9 +149,9 @@
   // sont abandonnés ; le mode fusion reste tel quel.
   function fermer() {
     if (modele.modifie && modele.liste.length && !confirm('Des modifications ne sont pas enregistrées. Fermer le document et les perdre ?')) return;
-    fusion.remplacer(async () => {
+    fusion.remplacer(async abandonner => {
       jetonOuverture++;
-      fermerDocument();
+      fermerDocument(); abandonner();
       page = 1; etat('vide'); message('');
       q.nom.textContent = ''; q.nb.textContent = ''; q.outils.hidden = true;
       actions.maj();
@@ -164,7 +165,7 @@
 
   // erreurs (plusieurs fichiers) : un fichier illisible y est nommé, sans message, et ouvrir renvoie null
   // Renvoie le jeton de remplacement du document mis en place (les ajouts qui suivent ne visent que lui) : toujours > 0
-  async function ouvrir(fichier, erreurs) {
+  async function ouvrir(fichier, erreurs, abandonner) {
     if (!fichier || typeof fichier.arrayBuffer !== 'function') return false;
     const mon = ++jetonOuverture;
     etat(modele.liste.length ? 'pret' : 'chargement');
@@ -184,6 +185,7 @@
       return false;
     }
     fermerDocument();                    // détruit l'ancien document
+    if (abandonner) abandonner();        // remplacement effectif : les arrivées en attente du mode fusion ne visent plus ce document
     const jeton = jetonRemplacement;
     modele.ouvrir(source); formulaire.detecter(source);
     page = 1; courante = modele.liste[0]; zoom = 1; ajuste = true;
@@ -200,10 +202,10 @@
 
   // Plusieurs fichiers choisis ou déposés : le premier lisible s'ouvre (remplace le document), les suivants y sont
   // ajoutés ; les illisibles sont nommés. Ouverture refusée (modifications à garder) ou supplantée : rien de plus.
-  async function ouvrirTous(fichiers) {
+  async function ouvrirTous(fichiers, abandonner) {
     const erreurs = [];
     for (let i = 0; i < fichiers.length; i++) {
-      const jeton = await ouvrir(fichiers[i], erreurs);   // celui du document que CETTE ouverture met en place
+      const jeton = await ouvrir(fichiers[i], erreurs, abandonner);   // celui du document que CETTE ouverture met en place
       if (jeton === null) continue;
       if (jeton) await fusion.ajouter(fichiers.slice(i + 1), erreurs, jeton);
       return;
@@ -275,7 +277,7 @@
     const choisir = () => q.fichier.click();
     q.ouvrir.addEventListener('click', choisir);
     q.vide.addEventListener('click', choisir);
-    q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; if (f.length) fusion.remplacer(() => ouvrirTous(f)); });
+    q.fichier.addEventListener('change', () => { const f = [...q.fichier.files]; q.fichier.value = ''; if (f.length) fusion.remplacer(a => ouvrirTous(f, a)); });
     q.prec.addEventListener('click', () => allerA(page - 1));
     q.suiv.addEventListener('click', () => allerA(page + 1));
     q.num.addEventListener('change', () => allerA(q.num.value));
@@ -310,7 +312,7 @@
 
   // Passerelle : options.avis affichés à l'ouverture ; options.nonEnregistre (créé en mémoire) : signalé à enregistrer
   async function surFichier(fichier, options = {}) {
-    const ok = await fusion.remplacer(() => ouvrir(fichier));
+    const ok = await fusion.remplacer(a => ouvrir(fichier, undefined, a));
     if (!ok) return ok;
     if (options.nonEnregistre) { modele.marquerModifie(); actions.maj(); }
     if (options.avis && options.avis.length) message(options.avis.join(' '), true);
