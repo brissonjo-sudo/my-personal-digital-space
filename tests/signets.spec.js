@@ -181,11 +181,16 @@ test('signets : un long sommaire laisse leur place aux miniatures dans une fenê
   await ouvrir(page, [['long.pdf', await pdf(3, Array.from({ length: 60 }, (_, i) => ['Signet ' + (i + 1), 1]))]]);
   await expect(liste(page).locator('.pdf-signet')).toHaveCount(60);
   const [mini, panneau, signets] = await page.evaluate(() => ['.pdf-miniatures', '.pdf-pages', '#pdf-signets']
-    .map(s => document.querySelector(s).getBoundingClientRect().height));
-  expect(mini).toBeGreaterThan(80);
-  expect(signets).toBeLessThanOrEqual(panneau * 0.4 + 1);
+    .map(s => document.querySelector(s).getBoundingClientRect()).map(r => ({ height: r.height, bottom: r.bottom })));
+  expect(mini.height).toBeGreaterThan(60);                                  // avant : 8 px
+  expect(signets.height).toBeGreaterThan(60);                               // titre et au moins un signet visibles
+  expect(signets.height).toBeLessThanOrEqual(panneau.height * 0.4 + 1);
+  expect(mini.bottom).toBeLessThanOrEqual(panneau.bottom);                  // rien ne déborde du panneau
   await zone(page).evaluate(e => { e.scrollTop = e.scrollHeight; });         // le titre reste visible en bas de liste
   const [titre, z] = await page.evaluate(() => [document.querySelector('#pdf-signets > summary'), document.querySelector('#pdf-signets')]
     .map(e => e.getBoundingClientRect().top));
   expect(titre).toBeGreaterThan(z - 5);                                     // sans titre collant : 1 500 px plus haut
+  await page.setViewportSize({ width: 1366, height: 800 });                // fenêtre ordinaire : 40 % du panneau au plus
+  await expect.poll(() => page.evaluate(() => document.querySelector('#pdf-signets').getBoundingClientRect().height /
+    document.querySelector('.pdf-pages').getBoundingClientRect().height)).toBeLessThanOrEqual(0.4);
 });
