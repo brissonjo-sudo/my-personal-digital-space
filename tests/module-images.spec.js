@@ -367,3 +367,25 @@ test('HEIC plus lourd une fois en JPEG : signalé et expliqué (c\'est normal), 
   await traiter(page);
   await expect(page.locator('.img-avis')).toHaveText(['Converti en JPEG.', /^Plus lourd que l'original : c'est normal/]);
 });
+
+test('vignette : un SVG n\'a pas de blob de même origine, un PNG garde sa vignette', async ({ page, context }) => {
+  await ouvrirImages(page);
+  await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>caches.open("img-pirate")</script></svg>';
+    MPDS.envoyer(new File([svg], 'a.svg', { type: 'image/svg+xml' }), 'images');
+    MPDS.envoyer(new File([png], 'b.png', { type: 'image/png' }), 'images');
+  });
+  await expect(page.locator('.img-item')).toHaveCount(2);
+  const srcs = await page.locator('.img-item').evaluateAll(l => l.map(li => li.querySelector('img').getAttribute('src')));
+  const [svg, png] = srcs;
+  expect(png).toMatch(/^blob:/);
+  expect(svg === null || !svg.startsWith('blob:')).toBe(true);
+  if (svg) {
+    const p2 = await context.newPage();
+    await p2.goto(svg).catch(() => {});
+    await p2.waitForTimeout(800);
+  }
+  expect(await page.evaluate(() => caches.has('img-pirate'))).toBe(false);
+});

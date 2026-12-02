@@ -94,14 +94,17 @@
           const img = image(j.href, ctx.images);
           if (img) {
             let url;
-            if (img.type === 'image/svg+xml') {   // un blob SVG a l'origine de l'appli : ouvert dans un onglet, son script s'exécuterait
+            const type = String(img.type || '').split(';')[0].trim().toLowerCase();
+            // Liste blanche : seul un raster connu a un blob. Tout autre type (SVG, HTML…) aurait l'origine de l'appli
+            // et exécuterait son script ouvert dans un onglet ; une URL data: a une origine opaque.
+            if (/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(type)) {
+              url = URL.createObjectURL(new Blob([img.data], { type }));
+              ctx.urls.push(url);
+            } else {
               const o = new Uint8Array(img.data);
               let b = '';
               for (let i = 0; i < o.length; i += 8192) b += String.fromCharCode.apply(null, o.subarray(i, i + 8192));
-              url = 'data:image/svg+xml;base64,' + btoa(b);
-            } else {
-              url = URL.createObjectURL(new Blob([img.data], { type: img.type || '' }));
-              ctx.urls.push(url);
+              url = 'data:' + (/^[a-z0-9.+\/-]+$/.test(type) ? type : 'application/octet-stream') + ';base64,' + btoa(b);
             }
             f.append(el('img', { src: url, alt: decoder(j.text || '') }));
           } else f.append(el('span', { className: 'md-image-absente', textContent: '[image : ' + decoder(j.text || j.href || '') + ']' }));
