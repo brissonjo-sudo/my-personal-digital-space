@@ -171,11 +171,11 @@ async function convTableur(ab, nom) {
   // cellHTML/cellFormula désactivés : seules les valeurs affichées nous
   // intéressent — moins de travail de parsing et de mémoire sur les gros classeurs.
   const wb    = XLSX.read(ab, { type: 'buffer', cellNF: true, cellHTML: false, cellFormula: false });
-  const blocs = [`# ${baseName(nom)}\n`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}\n`];
 
   for (const sheetName of wb.SheetNames) {
     const rows = lignesFeuille(wb.Sheets[sheetName]);
-    blocs.push(`\n## Feuille : ${sheetName}\n`);
+    blocs.push(`\n## Feuille : ${echapperLiens(sheetName)}\n`);
     blocs.push(rows.length ? construireTableMd(rows.map(r => r.map(echapperLiens))) : '_(feuille vide)_');
   }
   return blocs.join('\n') + '\n';
@@ -187,8 +187,8 @@ async function convCsv(ab, nom) {
   const sep    = extOf(nom) === '.tsv' ? '\t' : '';
   const result = Papa.parse(texte, { delimiter: sep, skipEmptyLines: true, header: false });
   const rows   = result.data;
-  if (!rows.length) return `# ${baseName(nom)}\n\n_(fichier vide)_\n`;
-  return `# ${baseName(nom)}\n\n${construireTableMd(rows.map(r => r.map(echapperLiens)))}\n`;
+  if (!rows.length) return `# ${echapperLiens(baseName(nom))}\n\n_(fichier vide)_\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${construireTableMd(rows.map(r => r.map(echapperLiens)))}\n`;
 }
 
 // ---- PowerPoint (.pptx) ----
@@ -305,7 +305,7 @@ async function convPptx(ab, nom, ctx) {
 
   const images = [];
   const imageParMedia = new Map();   // une image réutilisée n'est extraite qu'une fois
-  const blocs = [`# ${baseName(nom)}`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}`];
 
   for (let i = 0; i < diapos.length; i++) {
     // mc:Fallback répète le contenu de mc:Choice pour les anciennes versions
@@ -408,8 +408,9 @@ function tousXml(n, nom, acc = []) {
 
 // Caractères qui seraient pris pour de la mise en forme Markdown : mêmes règles
 // que Turndown (utilisé pour Word et HTML), pour un rendu homogène.
-const ECHAPPEMENTS_MD = [[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
-  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/^>/g, '\\>'],
+// « < » seulement devant un schéma d'URI (lien automatique <javascript:…>) : « Nom <a@b.fr> » reste lisible.
+const ECHAPPEMENTS_MD =[[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
+  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/<(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:)/g, '\\<'],[/^>/g, '\\>'],
   [/_/g, '\\_'], [/^(\d+)\. /g, '$1\\. ']];
 const echapperMd = s => ECHAPPEMENTS_MD.reduce((t, [re, r]) => t.replace(re, r), s);
 
@@ -635,7 +636,7 @@ async function convOdp(ab, nom, ctx) {
   const pages = pres ? enfantsXml(pres, 'draw:page') : [];
   if (!pages.length) throw new Error('Aucune diapositive trouvée dans ce fichier ODP.');
   const IGNOREES = new Set(['page-number', 'footer', 'date-time', 'header']);
-  const blocs = [`# ${baseName(nom)}`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}`];
 
   pages.forEach((page, i) => {
     let titre = null;
@@ -648,7 +649,7 @@ async function convOdp(ab, nom, ctx) {
       const boite = enfantsXml(forme, 'draw:text-box')[0];
       if (classe === 'title') {
         const t = texteXml(forme).replace(/\s+/g, ' ').trim();
-        if (t && titre === null) { titre = t; continue; }
+        if (t && titre === null) { titre = echapperLiens(t); continue; }
       }
       const table = premierXml(forme, 'table:table');
       if (table) { const t = tableauOdf(table, c); if (t) contenu.push(t); }

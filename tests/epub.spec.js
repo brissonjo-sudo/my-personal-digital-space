@@ -115,3 +115,37 @@ test('chapitre qui ne s\'analyse pas en XML (BOM, &nbsp; sans DTD, DOCTYPE html,
   for (const md of mds) expect(md).toMatch(/^## Chapitre\n\nTexte important/m);
   for (const md of mds) expect(md).not.toContain('<');
 });
+
+// Le repli en text/html réécrit <title/>, <script/>, <style/> : un « > » dans la valeur d'un attribut ne doit pas arrêter la réécriture
+test('repli HTML : élément auto-fermant dont un attribut contient « > », entité non déclarée dans le chapitre : texte suivant conservé', async ({ page }) => {
+  const mds = await page.evaluate(async () => {
+    const cas = ['<script data-x="a>b"/>', '<style title=\'a>b\'/>', '<title data-x="a>b" data-y=\'c>d\'/>'];
+    const out = [];
+    for (const [i, tete] of cas.entries()) {
+      const zip = new JSZip();
+      zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+      zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+      zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head>' +
+        '<body><h1>Chapitre</h1><p>Avant&nbsp;ici.</p>' + tete + '<p>Texte conservé.</p></body></html>');
+      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], `attr${i}.epub`)]);
+      const r = resultats.find(y => y.nom === `attr${i}.epub`);
+      out.push(r ? r.md : document.querySelector('.journal-item:last-child .journal-msg').textContent);
+    }
+    return out;
+  });
+  for (const md of mds) expect(md).toContain('Texte conservé.');
+});
+
+test('repli HTML : entrée hostile de 50 000 caractères convertie en moins d\'une seconde', async ({ page }) => {
+  const ms = await page.evaluate(async () => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+    zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+    zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>x&nbsp;</p>' +
+      '<script "'.repeat(5500) + '</body></html>');
+    const t0 = performance.now();
+    await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], 'hostile.epub')]);
+    return performance.now() - t0;
+  });
+  expect(ms).toBeLessThan(1000);
+});

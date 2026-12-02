@@ -484,16 +484,16 @@ async function convPdf(ab, nom) {
     // PDF très court (« Vu le 12/03 ») est converti tel quel ; sans texte ni image, rien à reconnaître.
     const totalChars = pages.reduce((n, p) => n + p.lignes.reduce((m, l) => m + l.texte.length, 0), 0);
     if (totalChars < SEUIL_PDF_SCAN && pages.some(p => p.scannee)) {
-      return `# ${baseName(nom)}\n\n> ⚠️ Ce PDF semble être un scan (image) : aucun texte n'a pu être extrait. Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
+      return `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ Ce PDF semble être un scan (image) : aucun texte n'a pu être extrait. Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
     }
-    if (!totalChars) return `# ${baseName(nom)}\n\n> ⚠️ ${PDF_VIDE}\n`;
+    if (!totalChars) return `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ ${PDF_VIDE}\n`;
 
     // Pages scannées au milieu d'un PDF texte (annexe signée, courrier numérisé)
     const scannees = pages.flatMap((p, i) => p.scannee ? [i + 1] : []);
     const note = scannees.length
       ? [`> ⚠️ ${libellePages(scannees)} : image presque sans texte (scan probable). Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.`]
       : [];
-    return [`# ${baseName(nom)}`, ...note, ...blocsPages(pages)].join('\n\n') + '\n';
+    return [`# ${echapperLiens(baseName(nom))}`, ...note, ...blocsPages(pages)].join('\n\n') + '\n';
   } finally {
     // Libérer le document côté worker : sans cela, chaque PDF converti
     // reste en mémoire jusqu'à la fermeture de l'onglet.
@@ -641,10 +641,10 @@ async function ocrDocument(fichier, nom, progression) {
     // Moyenne pondérée par les caractères reconnus : une page blanche (verso d'un recto verso) est lue à
     // 0 % et ferait passer un bon scan pour une copie dégradée. Aucun texte du tout : rien n'est jugé.
     const car = confiances.reduce((s, x) => s + x.n, 0);
-    if (!car) return { md: `# ${baseName(nom)}\n\n> ⚠️ ${OCR_SANS_TEXTE}\n`, confiance: null };
+    if (!car) return { md: `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ ${OCR_SANS_TEXTE}\n`, confiance: null };
     const confiance = Math.round(confiances.reduce((s, x) => s + x.c * x.n, 0) / car);
     const portee = numerosOcr.length === nbPages ? 'Texte obtenu' : `${libellePages(numerosOcr)} : texte obtenu`;
-    const blocs = [`# ${baseName(nom)}`,
+    const blocs = [`# ${echapperLiens(baseName(nom))}`,
       `> ${portee} par reconnaissance optique (OCR), confiance moyenne ${confiance} % : ` +
         (confiance < OCR_CONFIANCE_DOC ? '⚠️ texte probablement inexploitable (copie trop dégradée) ; renumérisez le document si possible (300 ppp, page à plat).'
           : 'à relire, des erreurs sont possibles.') +
@@ -698,12 +698,12 @@ function lancerOcr(li, resultat, bouton) {
 // Photo : son texte ne s'obtient que par OCR, lancé à la demande depuis le
 // journal (environ 5 Mo à télécharger la première fois)
 const convImage = async (ab, nom) =>
-  `# ${baseName(nom)}\n\n> ⚠️ Image : utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
+  `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ Image : utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
 
 // .txt → Markdown
 async function convTxt(ab, nom) {
   const texte = detecterEtDecoder(ab);
-  return `# ${baseName(nom)}\n\n${texte.trim()}\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${texte.trim()}\n`;
 }
 
 // .md → Markdown tel quel (pour l'exporter en Word ou en PDF)
@@ -911,7 +911,7 @@ async function convEpub(ab, nom, ctx) {
     const brut = (await zip.file(chemin).async('text')).replace(/^\uFEFF/, '');
     let doc = new DOMParser().parseFromString(brut, 'application/xhtml+xml');
     if (doc.querySelector('parsererror') || !doc.body) {
-      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>'), 'text/html');
+      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/>/gi, '<$1$2></$1>'), 'text/html');
     }
     doc.querySelectorAll('script, style').forEach(e => e.remove());
     // Titres sous celui du livre (h1 → h2…), dans le DOM : une ligne « # » d'un bloc de code ne doit pas bouger

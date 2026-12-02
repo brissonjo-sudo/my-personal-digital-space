@@ -237,6 +237,56 @@ test('liens javascript: dans les cellules CSV/Excel, le texte PowerPoint et le c
   expect(r.ms).toBeLessThan(200);
 });
 
+// Les titres générés (nom de fichier, nom de feuille, titre de diapositive, sujet et expéditeur de courriel) viennent du fichier : ils ne doivent pas former de lien dans le .md
+test('liens javascript: dans les titres générés (nom de fichier, feuille, diapositive, courriel, EPUB) : échappés, aucun lien dans l\'aperçu', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.markdown.jetons('x');
+    const dangereux = md => {
+      const d = new DOMParser().parseFromString(window.marked.parse(md), 'text/html');
+      return [...d.querySelectorAll('a[href], img[src]')].map(e => e.getAttribute('href') || e.getAttribute('src'))
+        .filter(h => /^(javascript|vbscript|data):/i.test(h.replace(/[\x00-\x20]/g, '')));
+    };
+    const P = ['[x](javascript:alert(1))', '<javascript:alert(1)>'];
+    const sortie = {};
+    for (const [i, c] of P.entries()) {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, { A1: { t: 's', v: 'a' }, '!ref': 'A1' }, 'Feuille' + i);
+      // SheetJS refuse ces noms à l'écriture, un fichier forgé peut les porter : on les pose dans workbook.xml
+      const zip = await JSZip.loadAsync(await (await Fab.classeur('z.xlsx', wb)).arrayBuffer());
+      zip.file('xl/workbook.xml', (await zip.file('xl/workbook.xml').async('text')).replace('name="Feuille' + i + '"', 'name="' + c.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '"'));
+      const xlsx = new File([await zip.generateAsync({ type: 'blob' })], 'z.xlsx');
+      const eml = 'From: ' + c + '\r\nTo: ' + c + '\r\nSubject: ' + c + '\r\nContent-Type: text/plain\r\n\r\ncorps\r\n';
+      const pptx = await Fab.pptx('p.pptx', [{ formes: [Fab.pptxTitre(c), Fab.pptxZone(['x'])] }]);
+      const odp = await Fab.odp('o.odp', '<draw:page draw:name="p1"><draw:frame presentation:class="title"><draw:text-box><text:p>' + c.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</text:p></draw:text-box></draw:frame></draw:page>');
+      const zipe = new JSZip();
+      zipe.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+      zipe.file('c.opf', '<package><metadata><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">' + c.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</dc:title></metadata><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+      zipe.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>x</p></body></html>');
+      const epub = new File([await zipe.generateAsync({ type: 'blob' })], 'e.epub');
+      resultats = [];
+      await traiterFichiers([Fab.texte(c + '.csv', 'H\nv\n'), Fab.texte(c + '.txt', 'v'), Fab.texte(c + '.eml', 'From: a@b.fr\r\nContent-Type: text/plain\r\n\r\nx\r\n'),
+        xlsx, Fab.texte('m.eml', eml), pptx, odp, epub, new File([''], c + '.png')]);
+      sortie[i] = resultats.map(x => ({ nom: x.nom, md: x.md, danger: dangereux(x.md) }));
+    }
+    return sortie;
+  });
+  for (const i of [0, 1]) {
+    const attendu = i ? '\\<javascript:alert(1)>' : '\\[x\\](javascript:alert(1))';
+    expect(r[i].length).toBe(9);
+    for (const x of r[i]) {
+      expect(x.danger, x.nom).toEqual([]);
+      if (/^[[<].*\.(csv|txt|png|eml)$/.test(x.nom)) expect(x.md, x.nom).toContain('# ' + attendu);
+    }
+    const md = nom => r[i].find(x => x.nom === nom).md;
+    expect(md('z.xlsx')).toContain('## Feuille : ' + attendu);
+    expect(md('m.eml')).toContain('# ' + attendu);
+    expect(md('m.eml')).toContain('- **De :** ' + attendu);
+    expect(md('p.pptx')).toContain('## Diapositive 1 : ' + attendu);
+    expect(md('o.odp')).toContain('## Diapositive 1 : ' + attendu);
+    expect(md('e.epub')).toContain('# ' + attendu);
+  }
+});
+
 test('« Vider » pendant une conversion : le résultat tardif est écarté et ne prend pas le nom d\'un autre', async ({ page }) => {
   const r = await page.evaluate(async () => {
     const reel = convertir;
