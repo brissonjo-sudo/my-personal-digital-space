@@ -88,7 +88,7 @@
       try { return new TextDecoder('latin1').decode(f.getUnencodedContents ? f.getUnencodedContents() : PDFLib.decodePDFRawStream(f).decode()); }
       catch (err) { throw new Illisible('flux illisible (' + (err.message || err) + ')'); }
     };
-    return jetons((Array.isArray(s) ? s : [s]).map(texte).join('\n'), strict);
+    return jetons((Array.isArray(s) ? s : [s]).map(texte).join(''), strict);   // collés sans séparateur, comme PDF.js les lit
   }
 
   // Clés qui ne dessinent rien : le parcours n'y descend pas (un formulaire accroché là ne compte pas comme dessiné ;

@@ -139,6 +139,16 @@ test.beforeEach(async ({ page }) => {
         heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H);
         p1.node.set(nom(PDFLib)('Contents'), ctx.obj([cs(ctx, H + ' /Im2'), cs(ctx, 'ri')]));
       },
+      // flux collés sans séparateur, comme PDF.js : un commentaire non terminé avale le flux suivant (/Im2 Do jamais peint)
+      commentaireColle: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }), H);
+        p1.node.set(nom(PDFLib)('Contents'), ctx.obj([cs(ctx, H + ' % note'), cs(ctx, 'q 50 0 0 50 0 0 cm /Im2 Do Q')]));
+      },
+      // … et un nom coupé entre deux flux se recolle : « /Im » + « 2 Do » est /Im2 (image publique), pas /Im (secrète)
+      nomColle: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im: img(ctx, 'SECRETIMG'), Im2: img(ctx, 'PUBLIQUE') } }), H, '/Im Do');
+        p1.node.set(nom(PDFLib)('Contents'), ctx.obj([cs(ctx, H + ' q 50 0 0 50 0 0 cm /Im'), cs(ctx, '2 Do Q')]));
+      },
       // dictionnaire d'une image en ligne : /CS /Im2 est un espace colorimétrique, /F /AHx un filtre abrégé : pas des images
       biCs: ({ d, ctx, f, p1, p2 }) => {
         heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') }, ColorSpace: { Im2: PDFLib.PDFName.of('DeviceGray') } }),
@@ -335,7 +345,7 @@ test('garde-fou : une image qu\'aucune page n\'atteint dans le fichier produit e
 });
 
 test("contenu en deux flux et dictionnaire d'image en ligne : ni /Im2 en fin de flux avant BMC ou ri, ni /CS /Im2, ni /F /AHx ne font garder l'image homonyme", async ({ page }) => {
-  for (const n of ['coupe', 'coupeRi', 'biCs', 'biFiltre']) {
+  for (const n of ['coupe', 'coupeRi', 'biCs', 'biFiltre', 'commentaireColle', 'nomColle']) {
     const r = await exporter(page, n);
     expect([n, r.orig]).toEqual([n, true]);
     expect([n, r.cav.erreur, r.cav.fuite, r.cav.texte]).toEqual([n, undefined, false, 'VISIBLE']);
