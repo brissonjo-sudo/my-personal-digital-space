@@ -9,8 +9,9 @@ test.beforeEach(async ({ page }) => { await ouvrirApp(page); });
 const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
 const zone = page => page.locator('#pdf-signets');
 
-// n pages ; signets : [titre, action, enfants?], action = numéro de page (1-based) ou adresse web
-async function pdf(n, signets) {
+// n pages ; signets : [titre, action, enfants?], action = numéro de page (1-based, /Fit), adresse web,
+// { page, y } (/XYZ, y en points depuis le bas) ou { nom } (destination nommée, voir noms : { nom: page })
+async function pdf(n, signets, noms) {
   const doc = await P.PDFDocument.create(), ctx = doc.context;
   const pp = Array.from({ length: n }, () => doc.addPage([595, 842]));
   if (signets) {
@@ -19,7 +20,9 @@ async function pdf(n, signets) {
       const refs = liste.map(([titre, action, enfants]) => {
         const o = ctx.obj({ Title: P.PDFHexString.fromText(titre), Parent: refParent });
         if (typeof action === 'number') o.set(P.PDFName.of('Dest'), ctx.obj([pp[action - 1].ref, 'Fit']));
-        else o.set(P.PDFName.of('A'), ctx.obj({ S: 'URI', URI: P.PDFString.of(action) }));
+        else if (typeof action === 'string') o.set(P.PDFName.of('A'), ctx.obj({ S: 'URI', URI: P.PDFString.of(action) }));
+        else if (action.nom) o.set(P.PDFName.of('Dest'), P.PDFString.of(action.nom));
+        else o.set(P.PDFName.of('Dest'), ctx.obj([pp[action.page - 1].ref, 'XYZ', null, action.y, null]));
         const ref = ctx.register(o);
         if (enfants) niveau(enfants, o, ref);
         return [o, ref];
@@ -35,6 +38,7 @@ async function pdf(n, signets) {
     niveau(signets, racine, refRacine);
     doc.catalog.set(P.PDFName.of('Outlines'), refRacine);
   }
+  if (noms) doc.catalog.set(P.PDFName.of('Dests'), ctx.obj(Object.fromEntries(Object.entries(noms).map(([k, p]) => [k, [pp[p - 1].ref, 'Fit']]))));
   return Buffer.from(await doc.save());
 }
 const SOMMAIRE = [['Introduction', 1], ['Chapitre 2', 2, [['Section 2.1', 3]]], ['Site', 'https://exemple.fr/'], ['Piège', 'javascript:alert(1)'], ['FTP', 'ftp://exemple.fr/x']];
@@ -90,4 +94,98 @@ test('signets : masqués sans sommaire et après « Fermer » ; plusieurs fichie
   await page.locator('#pdf-fermer').click();
   await expect(zone(page)).toBeHidden();
   await expect(liste.locator('li')).toHaveCount(0);
+});
+
+const liste = page => page.locator('#pdf-signets-liste');
+const num = page => page.locator('#pdf-num');
+
+test('signets : l\'endroit visé dans la page (/XYZ) arrive en haut de la scène, même sur la page affichée', async ({ page }) => {
+  await ouvrir(page, [['xyz.pdf', await pdf(2, [['Milieu', { page: 1, y: 400 }], ['Suite', 2]])]]);
+  await liste(page).getByRole('button', { name: 'Milieu' }).click();
+  await expect(num(page)).toHaveValue('1');
+  const ecart = () => page.evaluate(() => {
+    const cv = document.querySelector('#pdf-canvas').getBoundingClientRect(), sc = document.querySelector('#pdf-scene').getBoundingClientRect();
+    return Math.abs(cv.top + (842 - 400) * cv.height / 842 - sc.top);   // le point visé, au bord haut de la scène
+  });
+  await expect.poll(ecart).toBeLessThan(3);
+  await liste(page).getByRole('button', { name: 'Suite' }).click();         // /Fit : haut de la page
+  await expect(num(page)).toHaveValue('2');
+  await expect.poll(() => page.locator('#pdf-scene').evaluate(e => e.scrollTop)).toBe(0);
+  await liste(page).getByRole('button', { name: 'Milieu' }).click();        // autre page : rendue puis placée
+  await expect(num(page)).toHaveValue('1');
+  await expect.poll(ecart).toBeLessThan(3);
+});
+
+test('signets sur téléphone : la page visée revient à l\'écran', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ouvrir(page, [['tel.pdf', await pdf(3, Array.from({ length: 12 }, (_, i) => ['Signet ' + (i + 1), i % 3 + 1]))]]);
+  await liste(page).getByRole('button', { name: 'Signet 12' }).click();     // bas du panneau, sous la page
+  await expect(num(page)).toHaveValue('3');
+  await expect.poll(() => page.locator('#pdf-scene').evaluate(e => e.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
+  expect(await page.locator('#pdf-scene').evaluate(e => e.getBoundingClientRect().top < innerHeight / 2)).toBe(true);
+});
+
+// Destinations nommées retenues jusqu'au signal du test (getDestination de PDF.js)
+async function retenirNommees(page) {
+  await page.evaluate(() => {
+    window.__attente = new Promise((ok, ko) => { window.__libre = ok; window.__rater = ko; });
+    const ouvrir = MPDS.pdfjs.ouvrir;
+    MPDS.pdfjs.ouvrir = async (...a) => {
+      const t = await ouvrir(...a);
+      return { promise: t.promise.then(d => { const g = d.getDestination.bind(d); d.getDestination = async n => { await __attente; return g(n); }; return d; }) };
+    };
+  });
+}
+
+test('signets : un clic plus récent ou la fermeture abandonne une destination encore en cours de lecture', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await retenirNommees(page);
+  const octets = await pdf(3, [['Nommé', { nom: 'chap2' }], ['Trois', 3]], { chap2: 2 });
+  await ouvrir(page, [['noms.pdf', octets]]);
+  await liste(page).getByRole('button', { name: 'Nommé' }).click();         // retenu
+  await liste(page).getByRole('button', { name: 'Trois' }).click();
+  await expect(num(page)).toHaveValue('3');
+  await page.evaluate(() => __libre());
+  await page.waitForTimeout(500);
+  await expect(num(page)).toHaveValue('3');                                 // le clic le plus récent reste
+  await page.evaluate(() => { window.__attente = new Promise((ok, ko) => { window.__libre = ok; window.__rater = ko; }); });
+  await liste(page).getByRole('button', { name: 'Nommé' }).click();         // retenu, puis document fermé
+  await page.locator('#pdf-fermer').click();
+  await expect(page.locator('.pdf-module')).toHaveAttribute('data-etat', 'vide');
+  await page.evaluate(() => __rater(new Error('document détruit')));       // lecture en échec, comme sur un document détruit
+  await page.waitForTimeout(500);
+  await expect(page.locator('#pdf-etat')).toHaveText('');                   // pas d'alerte sur l'écran vidé
+  await page.evaluate(() => { window.__attente = Promise.resolve(); });
+  await ouvrir(page, [['noms.pdf', octets]]);
+  await liste(page).getByRole('button', { name: 'Nommé' }).click();         // destination nommée suivie
+  await expect(num(page)).toHaveValue('2');
+});
+
+test('signets : un fichier réuni garde son nom même seul à avoir des signets ; ses pages retirées, ses signets aussi', async ({ page }) => {
+  await ouvrir(page, [['un.pdf', await pdf(1, [['Un', 1]])], ['sans.pdf', await pdf(2)]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await expect(liste(page).locator('.pdf-signets-fichier')).toHaveText(['un.pdf']);
+  const signet = await liste(page).getByRole('button', { name: 'Un' }).elementHandle();
+  await page.getByRole('button', { name: 'Tout sélectionner', exact: true }).click();   // action sans effet sur les fichiers
+  await page.waitForTimeout(300);                                          // une reconstruction est asynchrone
+  expect(await signet.evaluate(e => e.isConnected)).toBe(true);           // panneau gardé tel quel (défilement, focus)
+  await page.getByRole('button', { name: 'Tout désélectionner', exact: true }).click();
+  await page.locator('.pdf-mini[data-page="1"]').click();
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).click();   // la seule page de un.pdf
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await expect(zone(page)).toBeHidden();
+});
+
+test('signets : un long sommaire laisse leur place aux miniatures dans une fenêtre basse', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await ouvrir(page, [['long.pdf', await pdf(3, Array.from({ length: 60 }, (_, i) => ['Signet ' + (i + 1), 1]))]]);
+  await expect(liste(page).locator('.pdf-signet')).toHaveCount(60);
+  const [mini, panneau, signets] = await page.evaluate(() => ['.pdf-miniatures', '.pdf-pages', '#pdf-signets']
+    .map(s => document.querySelector(s).getBoundingClientRect().height));
+  expect(mini).toBeGreaterThan(80);
+  expect(signets).toBeLessThanOrEqual(panneau * 0.4 + 1);
+  await zone(page).evaluate(e => { e.scrollTop = e.scrollHeight; });         // le titre reste visible en bas de liste
+  const [titre, z] = await page.evaluate(() => [document.querySelector('#pdf-signets > summary'), document.querySelector('#pdf-signets')]
+    .map(e => e.getBoundingClientRect().top));
+  expect(titre).toBeGreaterThan(z - 5);                                     // sans titre collant : 1 500 px plus haut
 });

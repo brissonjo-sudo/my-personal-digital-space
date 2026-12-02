@@ -13,6 +13,7 @@
   const modele = MPDS.pdfPages.creer();          // pages affichées : [{ source, index, rotation }]
   let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null, lecture = null, signets = null;   // annot : annotations (outils.js)
   let page = 1, courante = null, zoom = 1, ajuste = true;   // page : position (1-based) ; courante : sa page du modèle
+  let baseAffichee = null;   // viewport (échelle 1) de la page à l'écran
   let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
 
   const bornes = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -74,7 +75,8 @@
       tacheRendu = null;
       const feuille = annot.poser(cv, entree, { view: p.view, rotation }, base);   // canvas + calque d'annotations
       q.scene.replaceChildren(feuille);
-      if (arriveeVoulue) { q.scene.scrollTop = arriveeVoulue === 'bas' ? q.scene.scrollHeight : 0; arriveeVoulue = null; }
+      baseAffichee = base;
+      if (arriveeVoulue) { placer(arriveeVoulue); arriveeVoulue = null; }
       formulaire.poser(feuille, entree, p, base);   // couche de saisie du formulaire (asynchrone)
       lecture.poser(feuille, entree, p, base, p.getViewport({ scale: zoom, rotation }));   // texte à copier, liens (asynchrone)
       tailleScene = q.scene.clientWidth;
@@ -88,12 +90,23 @@
     }
   }
 
-  // arrivee (molette) : 'haut' ou 'bas', position de défilement sur la nouvelle page
+  // Défile la scène : 'haut', 'bas', ou { x, y } (points PDF ; null : bord gauche ou haut) amené en haut à gauche
+  function placer(arrivee) {
+    const f = q.scene.firstChild;
+    if (!f || !baseAffichee) return;
+    if (arrivee === 'haut' || arrivee === 'bas') { q.scene.scrollTop = arrivee === 'bas' ? q.scene.scrollHeight : 0; return; }
+    const [, , , haut] = baseAffichee.viewBox, [vx, vy] = baseAffichee.convertToViewportPoint(arrivee.x ?? baseAffichee.viewBox[0], arrivee.y ?? haut);
+    const rf = f.getBoundingClientRect(), rs = q.scene.getBoundingClientRect();
+    q.scene.scrollTop += rf.top + vy * zoom - rs.top;
+    q.scene.scrollLeft += rf.left + vx * zoom - rs.left;
+  }
+
+  // arrivee : 'haut' ou 'bas' (molette), ou endroit visé par un lien ou un signet (placer) ; aussi sur la page affichée
   function allerA(n, arrivee) {
     if (!modele.liste.length) return;
     const v = Math.round(parseFloat(n));
     const cible = Number.isFinite(v) ? bornes(v, 1, modele.liste.length) : page;   // saisie invalide : on garde la page
-    if (cible === page && q.scene.firstChild) { majBarre(); return; }
+    if (cible === page && q.scene.firstChild) { majBarre(); if (arrivee) placer(arrivee); return; }
     page = cible; courante = modele.liste[page - 1]; arriveeVoulue = arrivee;
     afficher();
   }
@@ -113,6 +126,7 @@
     page = i >= 0 ? i + 1 : bornes(page, 1, modele.liste.length);
     courante = modele.liste[page - 1];
     miniatures.rafraichir();
+    signets.maj();   // un fichier dont toutes les pages sont retirées perd ses signets
     const n = modele.liste.length;
     q.nb.textContent = n === 1 ? '1 page' : n + ' pages';
     majBarre();
@@ -122,6 +136,7 @@
   function fermerDocument() {
     jetonRendu++;
     annulerRendu();
+    lecture.annuler();
     annot.vider(); formulaire.vider(); signets.vider(); miniatures.fermer(); actions.fermer(); q.scene.replaceChildren();
     modele.vider();      // détruit les documents PDF.js
     courante = null;
@@ -166,7 +181,7 @@
       return false;
     }
     fermerDocument();                    // détruit l'ancien document
-    modele.ouvrir(source); formulaire.detecter(source); signets.afficher();
+    modele.ouvrir(source); formulaire.detecter(source);
     page = 1; courante = modele.liste[0]; zoom = 1; ajuste = true;
     q.nom.textContent = fichier.name;
     q.outils.hidden = false;
@@ -243,12 +258,15 @@
     });
     formulaire = MPDS.pdfFormulaire.creer({ modele, bandeau: q['bandeau-form'], message, majBarre, rafraichir });
     lecture = MPDS.pdfLecture.creer({ modele, aller: allerA, message });
-    signets = MPDS.pdfSignets.creer({ modele, zone: q.signets, liste: q['signets-liste'], suivre: lecture.suivre });
+    // Signet suivi : sur téléphone, le panneau est sous la page ; la scène revient à l'écran si elle en est sortie
+    const montrerScene = () => { const r = q.scene.getBoundingClientRect(); if (r.top < 0 || r.top > innerHeight - 80) q.scene.scrollIntoView({ block: 'start' }); };
+    signets = MPDS.pdfSignets.creer({ modele, zone: q.signets, liste: q['signets-liste'],
+      suivre: async (source, dest) => { if (await lecture.suivre(source, dest)) montrerScene(); } });
     annot = MPDS.pdfOutils.creer({ modele, barre: q['barre-annot'], aller: allerA, majBarre, message });
     fusion = MPDS.pdfFusion.creer({
       modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonOuverture,
       rafraichir: () => { if (modele.liste.length) rafraichir(); },
-      surAjout: (source, premiere) => { formulaire.detecter(source); signets.afficher(); suivre(premiere); },
+      surAjout: (source, premiere) => { formulaire.detecter(source); suivre(premiere); },
     });
     actions.maj();
     const choisir = () => q.fichier.click();

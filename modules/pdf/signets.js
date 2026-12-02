@@ -1,13 +1,14 @@
 // Module PDF — signets (sommaire intégré au PDF) dans le panneau Pages. Un signet mène à sa page, retrouvée dans
 // le modèle (lecture.js : juste après suppression ou réordonnancement) ; un signet web s'ouvre comme un lien
-// (http, https, mailto seulement). Plusieurs fichiers réunis : un sommaire par fichier, sous son nom.
-// Le panneau reste masqué si aucun fichier n'a de signets. Rien n'est stocké. Publie MPDS.pdfSignets.creer(ctx).
+// (http, https, mailto seulement). Plusieurs fichiers réunis : un sommaire par fichier, sous son nom. Seuls
+// comptent les fichiers dont une page est encore dans le document. Le panneau reste masqué si aucun n'a de signets.
+// Rien n'est stocké. Publie MPDS.pdfSignets.creer(ctx) → { maj (après toute action), vider }.
 //   ctx = { modele, zone (<details>), liste (conteneur), suivre(source, dest) }
 (() => {
   'use strict';
 
   function creer(ctx) {
-    let jeton = 0;
+    let jeton = 0, affiches = [];   // affiches : fichiers du dernier panneau construit
 
     // shortcut: arbre toujours déplié, sans repli par niveau ; à revoir si un sommaire très long gêne
     function arbre(source, items) {
@@ -30,13 +31,17 @@
       return ul;
     }
 
-    // Reconstruit le panneau d'après les fichiers du modèle (asynchrone ; seul le dernier appel aboutit)
-    async function afficher() {
-      const mon = ++jeton, sources = [...ctx.modele.sources];
+    // Aligne le panneau sur les fichiers qui ont encore des pages ; reconstruit seulement s'ils ont changé (le
+    // défilement et le focus du panneau restent). Asynchrone ; seul le dernier appel aboutit.
+    async function maj() {
+      const sources = ctx.modele.sources.filter(s => ctx.modele.liste.some(p => p.source === s));
+      if (sources.length === affiches.length && sources.every((s, i) => s === affiches[i])) return;
+      affiches = sources;
+      const mon = ++jeton;
       const sommaires = await Promise.all(sources.map(s => s.doc.getOutline().catch(() => null)));
       if (mon !== jeton) return;
       const avec = sources.map((s, i) => [s, sommaires[i]]).filter(([, o]) => o && o.length);
-      if (avec.length === 1) ctx.liste.replaceChildren(arbre(...avec[0]));
+      if (sources.length === 1 && avec.length) ctx.liste.replaceChildren(arbre(...avec[0]));   // un seul fichier : pas de nom
       else {
         const ul = document.createElement('ul');
         for (const [s, o] of avec) {
@@ -51,9 +56,9 @@
       ctx.zone.hidden = !avec.length;
     }
 
-    function vider() { jeton++; ctx.liste.replaceChildren(); ctx.zone.hidden = true; }
+    function vider() { jeton++; affiches = []; ctx.liste.replaceChildren(); ctx.zone.hidden = true; }
 
-    return { afficher, vider };
+    return { maj, vider };
   }
 
   MPDS.pdfSignets = { creer };
