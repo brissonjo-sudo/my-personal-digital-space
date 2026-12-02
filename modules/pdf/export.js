@@ -68,12 +68,66 @@
       return false;                              // nombres, noms, chaînes
     };
     const nettoyer = (d, sauf) => { for (const [k, x] of [...d.entries()]) if (!sauf.includes(k.toString()) && atteint(x)) d.delete(k); };
+
+    // /Resources (héritées du nœud /Pages ou partagées par référence : jamais touchées par `atteint`) : la page
+    // gardée reçoit un dictionnaire neuf où chaque sous-dictionnaire ne garde que les noms cités dans ses flux de
+    // contenu, et dans ceux des formulaires sans /Resources propres (qui lisent celles de la page). Garder trop est
+    // sans danger, retirer trop casserait l'affichage : tout jeton /Nom du flux compte. Flux illisible : rien n'est filtré.
+    // shortcut : une police Type3 sans /Resources lit aussi celles de la page ; ses noms ne sont pas suivis, à faire si le cas se présente
+    const SOUS = ['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'], RES = PDFName.of('Resources');
+    const nom = s => String(s).replace(/#([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    const jetons = s => {
+      try {
+        const o = s.getUnencodedContents ? s.getUnencodedContents() : PDFLib.decodePDFRawStream(s).decode();
+        return new TextDecoder('latin1').decode(o).match(/\/[^\s\/\[\]()<>{}%]+/g) || [];
+      } catch { return null; }
+    };
+    const filtrerRessources = page => {
+      const res = page.Resources();
+      if (!res) return;
+      const xo = res.lookup(PDFName.of('XObject')), c = ctx.lookup(page.get(PDFName.of('Contents')));
+      const utiles = new Set(), vus = new Set();
+      let lisible = true;
+      const lire = s => { const t = jetons(s); if (t) t.forEach(j => utiles.add(nom(j))); else lisible = false; };
+      (c instanceof PDFArray ? c.asArray().map(x => ctx.lookup(x)) : [c]).filter(s => s instanceof PDFStream).forEach(lire);
+      for (let change = lisible; change;) {
+        change = false;
+        if (xo instanceof PDFDict) for (const [k, v] of xo.entries()) {
+          const o = ctx.lookup(v);
+          if (utiles.has(nom(k)) && o instanceof PDFStream && !vus.has(o) && String(o.dict.get(PDFName.of('Subtype'))) === '/Form' && !o.dict.has(RES)) {
+            vus.add(o); lire(o); change = lisible;
+          }
+        }
+      }
+      if (!lisible) return;
+      const neuf = PDFDict.withContext(ctx);
+      for (const [k, v] of res.entries()) {
+        const s = SOUS.includes(nom(k).slice(1)) ? ctx.lookup(v) : null;
+        if (!(s instanceof PDFDict)) { neuf.set(k, v); continue; }
+        const d = PDFDict.withContext(ctx);
+        for (const [n, x] of s.entries()) if (utiles.has(nom(n))) d.set(n, x);
+        neuf.set(k, d);
+      }
+      page.set(RES, neuf);
+    };
+
+    // Annotations des pages gardées : /IRT, /Popup et /Parent (sans /P, `atteint` ne remonte pas à la page retirée)
+    // vers une annotation qui n'est sur aucune page gardée sont retirés ; un /Parent vers un champ (sans /Subtype) reste
+    const sur = new Set();
+    for (const ref of garde) { const a = ctx.lookup(ref).lookup(PDFName.of('Annots')); if (a instanceof PDFArray) a.asArray().forEach(x => sur.add(x)); }
+    const LIENS = ['IRT', 'Popup', 'Parent'].map(k => PDFName.of(k)), SUBTYPE = PDFName.of('Subtype');
     for (const ref of garde) {
       const page = ctx.lookup(ref), annots = page.lookup(PDFName.of('Annots'));
       if (annots instanceof PDFArray) for (const a of annots.asArray()) {
         const d = ctx.lookup(a);
-        if (d instanceof PDFDict) nettoyer(d, ['/Subtype', '/Rect']);
+        if (!(d instanceof PDFDict)) continue;
+        nettoyer(d, ['/Subtype', '/Rect']);
+        for (const k of LIENS) {
+          const v = d.get(k), cible = v && ctx.lookup(v);
+          if (cible instanceof PDFDict && cible.has(SUBTYPE) && !sur.has(v)) d.delete(k);
+        }
       }
+      filtrerRessources(page);
       nettoyer(page, ['/Parent', '/Annots', '/Contents', '/Resources']);   // /Parent : retiré par copyPages lui-même
     }
   }

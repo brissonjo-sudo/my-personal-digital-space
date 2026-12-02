@@ -75,6 +75,16 @@
   function aplatir(form, src, avis) {
     const champs = form.getFields();
     if (!champs.length) return false;
+    // updateFieldAppearances régénère en Helvetica (WinAnsi) l'apparence des champs sans /AP : un caractère hors
+    // WinAnsi y devient « ? » en silence. Les valeurs concernées sont signalées d'abord (jamais remplacées sans avis).
+    const { PDFTextField } = PDFLib;
+    for (const champ of champs) {
+      if (!(champ instanceof PDFTextField) || !champ.needsAppearancesUpdate()) continue;
+      let v; try { v = champ.getText(); } catch { continue; }
+      if (!v) continue;
+      try { MPDS.pdfTexte.verifier(v); }
+      catch (err) { avis.push('Champ « ' + champ.getName() + ' » de « ' + src.nom + ' » : ' + (err.message || err) + ' Dans le fichier exporté, ces caractères sont remplacés par « ? ».'); }
+    }
     form.updateFieldAppearances();
     const perdus = new Set();
     for (const champ of champs) {

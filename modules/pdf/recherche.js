@@ -6,7 +6,8 @@
 // Contrôle aussi le fichier exporté (verifier). Publie MPDS.pdfRecherche.{ normaliser, chercherPage, chercherDonnees, verifier }.
 (() => {
   'use strict';
-  const normaliser = s => String(s).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, '');
+  // Tirets (\p{Pd}) et trait d'union conditionnel (U+00AD) ignorés aussi : « DU- ⏎ PONT » est « dupont » (le terme et le texte sont traités pareil)
+  const normaliser = s => String(s).normalize('NFKD').replace(/[\p{M}\p{Pd}\u{AD}]/gu, '').toLowerCase().replace(/\s+/gu, '');
 
   // Largeur relative d'un caractère dans la famille de la police du texte (PDF.js : sans-serif, serif,
   // monospace…), pour placer la zone dans le morceau de texte
@@ -138,7 +139,7 @@
           continue;
         }
         const annots = (await p.getAnnotations()).flatMap(textesAnnot).map(normaliser).join('\n');
-        for (const t of termes) if (texte.includes(normaliser(t)) || annots.includes(normaliser(t))) restes.set(t, [...(restes.get(t) || []), k + 1]);
+        for (const t of termes) if (normaliser(t) && (texte.includes(normaliser(t)) || annots.includes(normaliser(t)))) restes.set(t, [...(restes.get(t) || []), k + 1]);
       }
       for (const [t, l] of restes) avis.push('« ' + t + ' » ' + LISIBLE + ', page' + (l.length > 1 ? 's ' : ' ') + l.join(', ') + '.');
     } finally { doc.destroy(); }

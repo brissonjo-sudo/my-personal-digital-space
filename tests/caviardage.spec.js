@@ -396,3 +396,100 @@ test('motifs de données personnelles : clés NIR et IBAN, formats, chevauchemen
   expect(r.douteux).toEqual([['1850578006084 92'], ['2 69 05 2B 012 345 37'], [], [], []]);
   expect(r.lent).toBeLessThan(1000);
 });
+
+test('téléphones au format international : parenthèses, points et tirets repérés ; texte hostile toujours rapide', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const voir = t => MPDS.pdfDonneesPerso.trouver(t).map(d => t.slice(d.debut, d.fin));
+    const hostiles = ['(+33) '.repeat(10000), '+33-'.repeat(12500), '+33.'.repeat(12500), '(+33)(+33)'.repeat(5000), '+33 6.'.repeat(8000)];
+    const lent = hostiles.map(h => { const t0 = performance.now(); MPDS.pdfDonneesPerso.trouver(h); return performance.now() - t0; });
+    return {
+      cas: ['(+33) 6 12 34 56 78', '+33.6.12.34.56.78', '+33-6-12-34-56-78', '+33 6.12.34.56.78', '+33 (0)6 12 34 56 78', '(+33) (0)6.12.34.56.78'].map(voir),
+      // pas des numéros : séparateurs mélangés, date, chiffre en trop
+      non: ['+33.6 12-34 56 78', '01.02.2024 01', '(+33) 6 12 34 56 789'].map(voir),
+      lent: Math.max(...lent),
+    };
+  });
+  expect(r.cas).toEqual([['(+33) 6 12 34 56 78'], ['+33.6.12.34.56.78'], ['+33-6-12-34-56-78'], ['+33 6.12.34.56.78'],
+    ['+33 (0)6 12 34 56 78'], ['(+33) (0)6.12.34.56.78']]);
+  expect(r.non).toEqual([[], [], []]);
+  expect(r.lent).toBeLessThan(1000);
+});
+
+// Revue : une page caviardée ou non extraite ne doit laisser aucun de ses objets dans le fichier produit
+// (relu objet par objet : les objets des pages sont compressés dans des flux d'objets, invisibles dans les octets bruts)
+const contient = (page, octets, mot) => page.evaluate(async ({ o, mot }) => {
+  await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+  const d = await PDFLib.PDFDocument.load(new Uint8Array(o));
+  return d.context.enumerateIndirectObjects().some(([, x]) => {
+    try { return (x.contents ? new TextDecoder('latin1').decode(PDFLib.decodePDFRawStream(x).decode()) : '') .includes(mot) || String(x).includes(mot); } catch { return false; }
+  });
+}, { o: [...octets], mot });
+
+test('ressources héritées du nœud /Pages : l\'image d\'une page caviardée ou non extraite ne reste pas dans le fichier', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, PDFName, StandardFonts } = PDFLib, d = await PDFDocument.create(), ctx = d.context, f = await d.embedFont(StandardFonts.Helvetica);
+    const p1 = d.addPage([200, 200]), p2 = d.addPage([200, 200]);
+    // Fx1 (page 1) et Fx2 (page 2, « SECRETNOM »), sans /Resources propres : ils lisent la police dans celles de la page, héritées du nœud /Pages
+    const fx = t => ctx.register(ctx.stream(`BT /F1 12 Tf 10 100 Td (${t}) Tj ET`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }));
+    d.catalog.Pages().set(PDFName.of('Resources'), ctx.obj({ XObject: { Fx1: fx('VISIBLE'), Fx2: fx('SECRETNOM') }, Font: { F1: f.ref } }));
+    for (const [p, n] of [[p1, 'Fx1'], [p2, 'Fx2']]) { p.node.delete(PDFName.of('Resources')); p.node.set(PDFName.of('Contents'), ctx.register(ctx.stream(`/${n} Do`))); }
+    const octets = await d.save(), buf = () => octets.slice().buffer;
+    const source = { nom: 'h.pdf', octets: buf(), doc: await (await MPDS.pdfjs.ouvrir(buf())).promise };
+    const texte = async o => (await (await (await (await MPDS.pdfjs.ouvrir(o.slice().buffer)).promise).getPage(1)).getTextContent()).items.map(i => i.str).join('');
+    const avis = [];
+    const cav = await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }, { source, index: 1, rotation: 0, annots: [{ type: 'caviar', x: 0, y: 0, w: 200, h: 200 }] }], avis, avis, ['SECRETNOM']);
+    const ext = await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }]);
+    return { octets: [...octets], cav: [...cav], ext: [...ext], avis, texteCav: await texte(cav), texteExt: await texte(ext) };
+  });
+  expect(await contient(page, r.octets, 'SECRETNOM')).toBe(true);   // le contrôle voit bien le mot dans le fichier d'origine
+  expect(await contient(page, r.cav, 'SECRETNOM')).toBe(false);
+  expect(await contient(page, r.ext, 'SECRETNOM')).toBe(false);
+  expect(r.avis).toEqual([]);
+  expect([r.texteCav, r.texteExt]).toEqual(['VISIBLE', 'VISIBLE']);   // la page gardée s'affiche toujours : police héritée retrouvée
+});
+
+test('réponse (/IRT) ou fenêtre (/Popup, /Parent) sans /P : le commentaire de la page retirée ne revient pas', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, PDFName, PDFString } = PDFLib, d = await PDFDocument.create(), ctx = d.context, p1 = d.addPage([200, 200]), p2 = d.addPage([200, 200]);
+    // mère sur la page 2, sans /P ; sur la page 1 : une réponse (/IRT) et une fenêtre (/Parent)
+    const mere = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [10, 10, 30, 30], Contents: PDFString.of('SECRETNOM') }));
+    const rep = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [50, 10, 70, 30], Contents: PDFString.of('reponse'), IRT: mere }));
+    const fen = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [80, 10, 120, 60], Parent: mere }));
+    p1.node.set(PDFName.of('Annots'), ctx.obj([rep, fen])); p2.node.set(PDFName.of('Annots'), ctx.obj([mere]));
+    const octets = await d.save(), source = { nom: 'c.pdf', octets: octets.slice().buffer, doc: await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise };
+    const cav = await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }, { source, index: 1, rotation: 0, annots: [{ type: 'caviar', x: 0, y: 0, w: 200, h: 200 }] }]);
+    const ext = await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }]);
+    const nb = async o => (await (await (await MPDS.pdfjs.ouvrir(o.slice().buffer)).promise).getPage(1)).getAnnotations().then(a => a.length);
+    return { octets: [...octets], cav: [...cav], ext: [...ext], nbExt: await nb(ext) };
+  });
+  expect(await contient(page, r.octets, 'SECRETNOM')).toBe(true);
+  expect(await contient(page, r.cav, 'SECRETNOM')).toBe(false);
+  expect(await contient(page, r.ext, 'SECRETNOM')).toBe(false);
+  expect(r.nbExt).toBeGreaterThan(0);   // la réponse reste sur sa page : seul le renvoi vers la mère disparaît
+});
+
+test('mot coupé par un trait d\'union en fin de ligne : trouvé, zone sur les deux morceaux, signalé s\'il reste lisible', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, StandardFonts } = PDFLib, d = await PDFDocument.create(), f = await d.embedFont(StandardFonts.Helvetica), q = d.addPage([595, 842]);
+    q.drawText('Signé : Jean DU-', { x: 72, y: 760, size: 14, font: f }); q.drawText('PONT, agent.', { x: 72, y: 740, size: 14, font: f });
+    q.drawText('Témoin : Jean DUPONT.', { x: 72, y: 700, size: 14, font: f });
+    const octets = await d.save(), doc = await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise, pg = await doc.getPage(1);
+    const t = await MPDS.pdfRecherche.chercherPage(pg, MPDS.pdfRecherche.normaliser('dupont'));
+    const t2 = await MPDS.pdfRecherche.chercherPage(pg, MPDS.pdfRecherche.normaliser('du-pont'));   // terme saisi avec le trait d'union
+    const w = s => f.widthOfTextAtSize(s, 14);
+    const avis = [], source = { nom: 'm.pdf', octets: octets.slice().buffer, doc };
+    await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }], avis, avis, ['dupont']);
+    const autres = MPDS.pdfRecherche.normaliser('Du' + String.fromCharCode(0xAD, 0x2010, 0x2011, 0x2013, 0x2014) + '-Pont');   // trait d'union conditionnel, tirets typographiques
+    return { autres, n: t.n, n2: t2.n, zones: t.zones, debutDU: 72 + w('Signé : Jean '), finDU: 72 + w('Signé : Jean DU'), finPONT: 72 + w('PONT'), avis };
+  });
+  expect([r.n, r.n2]).toEqual([2, 2]);   // « DU- ⏎ PONT » et « DUPONT »
+  expect(r.autres).toBe('dupont');
+  // zones en points PDF (y vers le haut) : ligne 1 (base 760) couvre « DU » ; ligne 2 (base 740) couvre « PONT » ; ligne 3 (base 700)
+  const couvre = (y, x0, x1) => r.zones.some(z => z.y <= y + 5 && z.y + z.h >= y + 5 && z.x <= x0 + 1 && z.x + z.w >= x1 - 1);
+  expect(couvre(760, r.debutDU, r.finDU)).toBe(true);
+  expect(couvre(740, 72, r.finPONT)).toBe(true);
+  expect(r.avis.join('|')).toContain('reste lisible');
+});

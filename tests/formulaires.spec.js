@@ -383,3 +383,23 @@ test('champ à cases : une lettre par case à l\'écran, sans défilement une fo
   await expect(champ(page, 'siret')).toHaveValue('12345678901234');
   expect(parseFloat(await champ(page, 'siret').evaluate(e => getComputedStyle(e).fontSize))).toBeGreaterThan(8);
 });
+
+// Revue : une valeur déjà dans le fichier (sans apparence) et hors WinAnsi serait régénérée en Helvetica, « ? » à la place
+// du caractère : l'export doit le dire, en nommant le champ et le caractère
+test('valeur de champ hors WinAnsi sans apparence : avis nommant le champ et le caractère, valeur correcte non signalée', async ({ page }) => {
+  const doc = await P.PDFDocument.create(), p1 = doc.addPage([595, 842]), form = doc.getForm();
+  const nom = form.createTextField('nom'); nom.addToPage(p1, rect(CHAMPS.nom));
+  const ville = form.createTextField('ville'); ville.addToPage(p1, rect(CHAMPS.ville));
+  nom.acroField.dict.set(P.PDFName.of('V'), P.PDFHexString.fromText('Łukasz'));
+  ville.acroField.dict.set(P.PDFName.of('V'), P.PDFHexString.fromText('Besançon'));
+  for (const c of [nom, ville]) for (const w of c.acroField.getWidgets()) w.dict.delete(P.PDFName.of('AP'));
+  const octets = await doc.save({ updateFieldAppearances: false });   // sinon save() fabrique l'apparence manquante
+  const avis = await page.evaluate(async o => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const source = { nom: 'x.pdf', octets: new Uint8Array(o).buffer }, avis = [];
+    await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0 }], avis);
+    return avis;
+  }, [...octets]);
+  expect(avis.some(a => a.includes('« nom »') && a.includes('U+0141'))).toBe(true);
+  expect(avis.some(a => a.includes('ville'))).toBe(false);
+});
