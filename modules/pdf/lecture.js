@@ -1,7 +1,8 @@
 // Module PDF — couches de lecture de la page affichée : texte sélectionnable (Ctrl+C) et liens cliquables, actifs avec
 // l'outil Sélection (pdf.css). Texte : couche de PDF.js 3.11 (renderTextLayer), sous le calque d'annotations ;
 // liens : au-dessus. Lien web : http, https et mailto seulement, nouvel onglet, sans référent. Lien interne : la page
-// visée du même fichier, si elle est encore dans le document. Rien n'est stocké. Publie MPDS.pdfLecture.creer(ctx).
+// visée du même fichier, si elle est encore dans le document (suivre : aussi pour les signets, signets.js). Rien n'est
+// stocké. Publie MPDS.pdfLecture.creer(ctx).
 //   ctx = { modele, aller(n), message(texte, erreur) }
 (() => {
   'use strict';
@@ -21,10 +22,10 @@
       return Number.isInteger(ref) ? ref : -1;
     }
 
-    async function suivre(entree, dest) {
+    async function suivre(source, dest) {
       try {
-        const i = await cible(entree.source.doc, dest);
-        const n = ctx.modele.liste.findIndex(p => p.source === entree.source && p.index === i);
+        const i = await cible(source.doc, dest);
+        const n = ctx.modele.liste.findIndex(p => p.source === source && p.index === i);
         if (n >= 0) { ctx.aller(n + 1); return; }
       } catch { /* destination illisible : même message */ }
       ctx.message('La page visée par ce lien n\'est pas dans le document.', true);
@@ -56,7 +57,7 @@
         } else {
           el = Object.assign(document.createElement('button'), { type: 'button', title: 'Aller à la page visée' });
           el.setAttribute('aria-label', 'Aller à la page visée');
-          el.addEventListener('click', () => suivre(entree, a.dest));
+          el.addEventListener('click', () => suivre(entree.source, a.dest));
         }
         el.className = 'pdf-lien';
         Object.assign(el.style, { left: x0 / base.width * 100 + '%', top: y0 / base.height * 100 + '%',
@@ -74,7 +75,7 @@
       liens(feuille, entree, p, base).catch(erreur);
     }
 
-    return { poser };
+    return { poser, suivre };
   }
 
   MPDS.pdfLecture = { creer, adresse };

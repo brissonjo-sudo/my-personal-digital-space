@@ -11,7 +11,7 @@
 
   let racine = null, module = null, q = null;   // section du module, son conteneur, éléments par nom
   const modele = MPDS.pdfPages.creer();          // pages affichées : [{ source, index, rotation }]
-  let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null, lecture = null;   // annot : annotations (outils.js)
+  let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null, lecture = null, signets = null;   // annot : annotations (outils.js)
   let page = 1, courante = null, zoom = 1, ajuste = true;   // page : position (1-based) ; courante : sa page du modèle
   let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
 
@@ -122,7 +122,7 @@
   function fermerDocument() {
     jetonRendu++;
     annulerRendu();
-    annot.vider(); formulaire.vider(); miniatures.fermer(); actions.fermer(); q.scene.replaceChildren();
+    annot.vider(); formulaire.vider(); signets.vider(); miniatures.fermer(); actions.fermer(); q.scene.replaceChildren();
     modele.vider();      // détruit les documents PDF.js
     courante = null;
   }
@@ -166,7 +166,7 @@
       return false;
     }
     fermerDocument();                    // détruit l'ancien document
-    modele.ouvrir(source); formulaire.detecter(source);
+    modele.ouvrir(source); formulaire.detecter(source); signets.afficher();
     page = 1; courante = modele.liste[0]; zoom = 1; ajuste = true;
     q.nom.textContent = fichier.name;
     q.outils.hidden = false;
@@ -226,7 +226,7 @@
     racine.innerHTML = MPDS.pdfGabarit();    // gabarit statique (gabarit.js) : aucune donnée de fichier
     module = racine.querySelector('.pdf-module');
     q = {};
-    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif', 'fusion', 'fermer']) {
+    for (const n of ['ouvrir', 'fichier', 'nom', 'nb', 'outils', 'prec', 'num', 'total', 'suiv', 'moins', 'zoom', 'plus', 'largeur', 'etat', 'vide', 'miniatures', 'scene', 'barre-pages', 'barre-doc', 'barre-annot', 'bandeau-form', 'modif', 'fusion', 'fermer', 'signets', 'signets-liste']) {
       q[n] = racine.querySelector('#pdf-' + n);
     }
     miniatures = MPDS.pdfMiniatures.creer({
@@ -243,11 +243,12 @@
     });
     formulaire = MPDS.pdfFormulaire.creer({ modele, bandeau: q['bandeau-form'], message, majBarre, rafraichir });
     lecture = MPDS.pdfLecture.creer({ modele, aller: allerA, message });
+    signets = MPDS.pdfSignets.creer({ modele, zone: q.signets, liste: q['signets-liste'], suivre: lecture.suivre });
     annot = MPDS.pdfOutils.creer({ modele, barre: q['barre-annot'], aller: allerA, majBarre, message });
     fusion = MPDS.pdfFusion.creer({
       modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonOuverture,
       rafraichir: () => { if (modele.liste.length) rafraichir(); },
-      surAjout: (source, premiere) => { formulaire.detecter(source); suivre(premiere); },
+      surAjout: (source, premiere) => { formulaire.detecter(source); signets.afficher(); suivre(premiere); },
     });
     actions.maj();
     const choisir = () => q.fichier.click();

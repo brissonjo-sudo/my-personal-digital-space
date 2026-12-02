@@ -55,6 +55,7 @@ const PRECACHE = [
   './modules/pdf/compression.js',
   './modules/pdf/impression.js',
   './modules/pdf/lecture.js',
+  './modules/pdf/signets.js',
   './modules/pdf/outils.js',
   './modules/pdf/formulaire.js',
   './modules/pdf/formulaire-export.js',

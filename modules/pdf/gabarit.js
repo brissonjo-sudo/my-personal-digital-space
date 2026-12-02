@@ -1,5 +1,5 @@
 // Module PDF — gabarit HTML statique (aucune donnée de fichier) : en-tête (document, navigation, actions),
-// bande d'outils, bandeau de formulaire, état vide, panneau « Pages » et scène. Les boutons d'outils et
+// bande d'outils, bandeau de formulaire, état vide, panneau « Pages » (signets, miniatures) et scène. Les boutons d'outils et
 // d'actions de page sont ajoutés par outils.js et actions.js dans #pdf-barre-annot, #pdf-barre-pages et
 // #pdf-barre-doc. Publie MPDS.pdfGabarit() → texte HTML.
 (() => {
@@ -44,6 +44,10 @@
           <p>Chaque PDF glissé sur cet écran s'ajoute à la fin. Ordre : glissez un titre de fichier ou une page, ou utilisez les flèches.</p>
         </div>
       </div>
+      <details class="pdf-signets" id="pdf-signets" open hidden>
+        <summary>Signets</summary>
+        <nav id="pdf-signets-liste" aria-label="Signets du document"></nav>
+      </details>
       <nav class="pdf-miniatures" id="pdf-miniatures" aria-label="Pages du document"></nav>
     </aside>
     <button type="button" class="pdf-vide" id="pdf-vide">

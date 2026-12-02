@@ -97,6 +97,20 @@
 .pdf-pages-actions { display: flex; flex-wrap: wrap; gap: .15rem; }
 .pdf-pages-actions .pdf-btn { width: 2.25rem; height: 2.25rem; border-color: transparent; background: transparent; }
 .pdf-pages-actions .pdf-btn:hover:not(:disabled) { background: var(--fond-2); }
+/* Signets : sommaire du PDF, au-dessus des miniatures, défilant à part */
+.pdf-signets { flex: none; padding-bottom: .5rem; border-bottom: 1px solid var(--border); }
+.pdf-signets > summary { cursor: pointer; font-weight: 600; padding: .15rem 0; }
+.pdf-signets > nav { max-height: 35vh; overflow-y: auto; }
+.pdf-signets ul { list-style: none; margin: 0; padding: 0; }
+.pdf-signets ul ul { padding-left: .8rem; }
+.pdf-signet, .pdf-signets-fichier {
+  display: block; width: 100%; padding: .2rem .3rem; font: inherit; font-size: .85rem; text-align: left;
+  color: var(--text); background: none; border: 0; border-radius: var(--radius); overflow-wrap: anywhere; text-decoration: none;
+}
+.pdf-signets-fichier { font-weight: 600; color: var(--muted); }
+span.pdf-signet { color: var(--muted); }   /* sans destination utilisable : pas cliquable */
+:is(a, button).pdf-signet { cursor: pointer; }
+:is(a, button).pdf-signet:hover { background: var(--fond-2); }
 .pdf-miniatures { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; padding: .25rem; }
 .pdf-mini-item { position: relative; flex: none; border-radius: var(--radius); }
 .pdf-mini-item.pdf-glisse { opacity: .4; }
