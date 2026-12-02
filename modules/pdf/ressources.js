@@ -59,6 +59,9 @@
   }
 
   const SOUS = ['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'];
+  // Clés qui ne dessinent rien : le parcours n'y descend pas (un formulaire accroché là ne compte pas comme dessiné ;
+  // en caviardage, le garde-fou refuse alors le fichier au lieu de le laisser passer)
+  const SANS_DESSIN = ['/PieceInfo', '/Metadata', '/Thumb', '/OC'];
   const nom = k => decoderNom(String(k).slice(1));
 
   // Porteur de /Resources : { dict (qui porte /Resources), flux (son contenu), tout (pas de contenu propre : tout reste) } ou null.
@@ -95,7 +98,7 @@
         if (sub === '/Form' && cx.formes) cx.formes.add(o);
         const p = porteur(o, d), propre = p && d.has(RES);
         if (propre) propres.push(p); else if (p) p.flux.forEach(lire);   // sans /Resources : lit celles du parent, ses noms comptent ici
-        for (const [k, v] of d.entries()) if (!(propre && k === RES)) pile.push(v);
+        for (const [k, v] of d.entries()) if (!(propre && k === RES) && !SANS_DESSIN.includes(String(k))) pile.push(v);
       }
     };
     for (let change = !!res; change;) {

@@ -60,6 +60,17 @@ test.beforeEach(async ({ page }) => {
         p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 10, 10], A: { S: 'Hide', T: m } }))]));
         p1.node.set(N('Contents'), cs(ctx, H)); p1.node.set(N('Resources'), ctx.obj({ Font: { F1: f.ref } }));
       },
+      // formulaire de la page 2 (sans /Resources : il lit celles du parent et peint l'image secrète) accroché à une clé qui ne
+      // dessine rien : /PieceInfo d'un formulaire gardé, ou /OC d'une image gardée (via un dictionnaire de contenu optionnel)
+      pieceInfo: ({ d, ctx, f, p1, p2 }) => {
+        const fx2 = form(ctx, '/Im2 Do'), fk = form(ctx, H, { PieceInfo: { App: { LastModified: PDFLib.PDFString.of('D:2026'), Private: fx2 } } });
+        heritees(d, ctx, p1, p2, ctx.obj({ XObject: { Fk: fk, Fx2: fx2, Im2: img(ctx, 'SECRETIMG') }, Font: { F1: f.ref } }), '/Fk Do', '/Fx2 Do');
+      },
+      ocPerso: ({ d, ctx, f, p1, p2 }) => {
+        const fx2 = form(ctx, '/Im2 Do'), ocg = ctx.register(ctx.obj({ Type: 'OCG', Name: PDFLib.PDFString.of('c'), Extra: fx2 }));
+        const im1 = ctx.register(ctx.stream('IMAGEPUBLIQUE'.padEnd(64, '.'), { Type: 'XObject', Subtype: 'Image', Width: 8, Height: 8, ColorSpace: 'DeviceGray', BitsPerComponent: 8, OC: ocg }));
+        heritees(d, ctx, p1, p2, ctx.obj({ XObject: { Im1: im1, Fx2: fx2, Im2: img(ctx, 'SECRETIMG') }, Font: { F1: f.ref } }), H + ' q 9 0 0 9 0 0 cm /Im1 Do Q', '/Fx2 Do');
+      },
       // motif de dégradé (dictionnaire, sans contenu) dont /ExtGState → masque doux → groupe /G à /Resources partagées ; le secret est du TEXTE (formulaire)
       degrade: ({ d, ctx, f, p1, p2 }) => {
         const N = nom(PDFLib), fx = ctx.register(ctx.stream('BT /F1 12 Tf 10 100 Td (SECRETIMG) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200], Resources: { Font: { F1: f.ref } } }));
@@ -199,6 +210,15 @@ test('apparence d\'annotation illisible : le refus le dit (et non « le contenu 
   const r = await exporter(page, 'apIllisible');
   expect(r.cav.erreur).toContain('Caviardage impossible à garantir : l\'apparence d\'une annotation de la page 1 de « a.pdf » ne peut pas être lue');
   expect(r.ext.avis.join(' ')).toContain('l\'apparence d\'une annotation ne peut pas être lue');
+});
+
+test('formulaire de la page retirée accroché à /PieceInfo ou /OC (clés qui ne dessinent rien) : caviardage refusé, image absente de l\'extraction', async ({ page }) => {
+  for (const n of ['pieceInfo', 'ocPerso']) {
+    const r = await exporter(page, n);
+    expect(r.orig).toBe(true);
+    expect([n, r.cav.erreur]).toEqual([n, expect.stringContaining('Caviardage impossible à garantir')]);
+    expect([n, r.ext.fuite]).toEqual([n, false]);
+  }
 });
 
 test('garde-fou étendu : un formulaire (XObject) qu\'aucune page n\'atteint fait refuser le caviardage', async ({ page }) => {
