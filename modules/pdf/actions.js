@@ -1,5 +1,5 @@
 // Module PDF — barre d'actions sur les pages : tout (dé)sélectionner, pivoter, supprimer, monter/descendre, extraire la
-// sélection, enregistrer ; bouton du mode fusion (fusion.js). Dépend de pages.js (modèle) et export.js. Publie
+// sélection, imprimer, enregistrer ; bouton du mode fusion (fusion.js). Dépend de pages.js (modèle) et export.js. Publie
 // MPDS.pdfActions.creer(ctx).
 //   ctx = { modele, barre (panneau Pages), barreDoc (en-tête), modif (élément d'état), courante(), nom(), rafraichir({ rendre }), message(texte, erreur) }
 (() => {
@@ -10,6 +10,8 @@
     ['gauche', 'Pivoter à gauche', 'pivoter-gauche', 'pages'], ['droite', 'Pivoter à droite', 'pivoter-droite', 'pages'],
     ['monter', 'Monter la page', 'monter', 'pages'], ['descendre', 'Descendre la page', 'descendre', 'pages'],
     ['supprimer', 'Supprimer', 'supprimer', 'pages'], ['extraire', 'Extraire la sélection', 'extraire', 'pages'],
+    // juste après « Ouvrir un PDF », comme dans une liseuse ; icône seule sur téléphone (pdf.css)
+    ['imprimer', 'Imprimer', 'imprimer', 'doc', 'pdf-btn-compact'],
     // à côté d'« Ouvrir un PDF », qui remplace le document : la fusion doit se voir (bascule : fusion.js)
     ['fusion', 'Fusionner des PDF', 'ajouter', 'doc'],
     ['compresser', 'Compresser', 'compresser', 'doc'],
@@ -20,13 +22,17 @@
   function creer(ctx) {
     const { modele, barre, barreDoc, modif } = ctx;
     const b = {};
-    let occupe = false;
+    let occupe = false, jeton = 0;   // jeton : incrémenté quand le document est fermé ou remplacé
     for (const [cle, libelle, icone, zone, classe] of BOUTONS) {
       const el = document.createElement('button');
       el.type = 'button'; el.className = 'pdf-btn ' + (classe || ''); el.id = 'pdf-act-' + cle;
       el.append(MPDS.icones.creer(icone));
       if (zone === 'pages') { el.classList.add('pdf-btn-icone'); el.setAttribute('aria-label', libelle); el.title = libelle; }
-      else el.append(' ' + libelle);
+      else if (classe === 'pdf-btn-compact') {   // libellé masquable : le nom accessible reste
+        const t = document.createElement('span');
+        t.className = 'pdf-btn-texte'; t.textContent = libelle;
+        el.setAttribute('aria-label', libelle); el.append(t);
+      } else el.append(' ' + libelle);
       b[cle] = el; (zone === 'pages' ? barre : barreDoc).append(el);
     }
     b.fusion.title = 'Mode fusion : les PDF glissés s\'ajoutent au document ; ordre à choisir sur de petites miniatures';
@@ -34,7 +40,7 @@
     function maj() {
       const n = modele.liste.length, ouvert = n > 0, cur = ctx.courante();
       const toutes = ouvert && modele.cibles(cur).length >= n;
-      for (const k of ['gauche', 'droite', 'compresser', 'markdown', 'enregistrer']) b[k].disabled = !ouvert || occupe;
+      for (const k of ['gauche', 'droite', 'compresser', 'markdown', 'imprimer', 'enregistrer']) b[k].disabled = !ouvert || occupe;
       b.supprimer.disabled = !ouvert || occupe || toutes;
       b.supprimer.title = toutes ? 'Impossible de supprimer toutes les pages du document' : 'Supprimer';
       b.monter.disabled = !ouvert || occupe || cur <= 1;
@@ -64,20 +70,24 @@
     const compression = MPDS.pdfCompression.creer({ modele, apres: barreDoc.closest('.pdf-entete'), nom: ctx.nom, message: ctx.message });
     b.compresser.addEventListener('click', () => compression.basculer());
 
-    // Construit le PDF des pages données et le livre (téléchargement par défaut) ; erreurs
-    // (bibliothèque, export) affichées
-    async function exporter(pages, suffixe, livrer = MPDS.pdfExport.telecharger) {
+    // Construit le PDF des pages données et le livre (téléchargement par défaut, peut être asynchrone) ; erreurs
+    // (bibliothèque, export) affichées. fait : fin du message de réussite. livrer reçoit valide() : faux si le document
+    // a été fermé ou remplacé entre-temps ; on se tait alors (l'écran montre un autre document, ou rien)
+    async function exporter(pages, suffixe, livrer = MPDS.pdfExport.telecharger, fait = suffixe ? 'enregistré.' : 'envoyé au module Convertir.') {
+      const mon = jeton, valide = () => mon === jeton;
       occupe = true; maj();
       ctx.message('Préparation du PDF…');
       try {
         const nom = suffixe ? MPDS.pdfExport.nomSortie(ctx.nom(), suffixe) : ctx.nom();
         const avis = [], avisFichier = [];   // sur le contenu (suivent le fichier) ; sur le fichier PDF seulement
-        livrer(await MPDS.pdfExport.construire(pages, avis, avisFichier, modele.termes), nom, avis);
+        await livrer(await MPDS.pdfExport.construire(pages, avis, avisFichier, modele.termes), nom, avis, valide);
+        if (!valide()) return false;
         const tous = [...avis, ...avisFichier];   // un terme caviardé encore lisible : affiché comme une erreur
-        ctx.message('« ' + nom + ' » ' + (suffixe ? 'enregistré.' : 'envoyé au module Convertir.') + tous.map(a => ' ' + a).join(''),
+        ctx.message('« ' + nom + ' » ' + fait + tous.map(a => ' ' + a).join(''),
           tous.some(a => a.includes(MPDS.pdfRecherche.LISIBLE)));
         return true;
       } catch (err) {
+        if (!valide()) return false;
         ctx.message('L\'export a échoué : ' + (err.message || err), true);
         return false;
       } finally { occupe = false; maj(); }
@@ -95,7 +105,16 @@
       // les avis sur le contenu (XFA abandonné, champ non figé) suivent le fichier : le module PDF est masqué à l'envoi
       (octets, nom, avis) => MPDS.envoyer(new File([octets], nom.replace(/\.pdf$/i, '') + '.pdf', { type: 'application/pdf' }), 'convertir', { avis })));
 
-    return { maj, fermer: compression.fermer, boutonFusion: b.fusion };
+    // Imprimer : le document tel qu'il serait enregistré (impression.js) ; titre sans « .pdf » (le navigateur l'ajoute)
+    b.imprimer.addEventListener('click', () => exporter(modele.liste.slice(), '',
+      (octets, nom, avis, valide) => MPDS.pdfImpression.imprimer(octets, nom.replace(/\.pdf$/i, ''),
+        (k, n) => ctx.message('Préparation de l\'impression : page ' + k + ' / ' + n + '…'), valide),
+      'envoyé à l\'impression.'));
+
+    // Document fermé ou remplacé (visionneuse.js, fermerDocument) : exports et impression en cours abandonnés
+    function fermer() { jeton++; compression.fermer(); }
+
+    return { maj, fermer, boutonFusion: b.fusion, imprimer() { if (!b.imprimer.disabled) b.imprimer.click(); } };
   }
 
   MPDS.pdfActions = { creer };

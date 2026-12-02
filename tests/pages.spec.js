@@ -5,6 +5,7 @@
 const fs = require('fs');
 const { test, expect, ouvrirApp } = require('./aide');
 const { pdfChiffre, pdfChiffreAes256 } = require('./pdf-chiffre');
+const P = require('@cantoo/pdf-lib');
 
 test.beforeEach(async ({ page }) => { await ouvrirApp(page); });
 
@@ -650,4 +651,133 @@ test('liseuse par défaut : PDF ouverts depuis l\'explorateur (launchQueue), plu
   await expect(page.locator('#pdf-nom')).toHaveText('x.pdf');
   await expect(page.locator('.pdf-mini')).toHaveCount(2);
   expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['x.pdf', 'y.pdf']);
+});
+
+// ---- Imprimer (impression.js) ----
+// Remplace la fenêtre d'impression : relève ce qui serait imprimé (feuilles, images, pixels sombres par image)
+const intercepterImpression = page => page.evaluate(() => {
+  window.__impressions = [];
+  window.print = () => {
+    const sombres = i => {
+      const cv = document.createElement('canvas'); cv.width = i.naturalWidth; cv.height = i.naturalHeight;
+      const c = cv.getContext('2d'); c.drawImage(i, 0, 0);
+      const d = c.getImageData(0, 0, cv.width, cv.height).data; let n = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k] < 100) n++;
+      return n;
+    };
+    window.__impressions.push({
+      titre: document.title, classe: document.documentElement.classList.contains('pdf-imprime'),
+      feuilles: [...document.querySelectorAll('#pdf-impression .pdf-impression-feuille')].map(f => [f.style.width, f.style.height, f.style.getPropertyValue('page')]),
+      images: [...document.querySelectorAll('#pdf-impression img')].map(i => [i.naturalWidth, i.naturalHeight, sombres(i)]),
+      regles: document.getElementById('pdf-impression-pages').textContent,
+    });
+  };
+});
+
+test('imprimer : le document tel qu\'enregistré, une feuille par page à sa taille ; tout est rangé après', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await expect(bouton(page, 'Imprimer')).toBeDisabled();
+  await ouvrirDoc(page, 'Rapport.pdf', 2);
+  const titre = await page.title();
+  await bouton(page, 'Pivoter à droite').click();                            // page 1 en paysage
+  await intercepterImpression(page);
+  await bouton(page, 'Imprimer').click();
+  await expect(page.locator('#pdf-etat')).toContainText('« Rapport.pdf » envoyé à l\'impression.');
+  const [imp] = await page.evaluate(() => __impressions);
+  expect(imp.titre).toBe('Rapport');                                         // nom proposé par « Enregistrer au format PDF »
+  expect(imp.classe).toBe(true);
+  // A4 (595 × 842 pt) ; hauteur de feuille 0,5 mm sous celle de la page (pas de page blanche par arrondi)
+  expect(imp.feuilles).toEqual([['297mm', '209.4mm', 'pdf-page-0'], ['209.9mm', '296.5mm', 'pdf-page-1']]);
+  expect(imp.regles).toBe('@page pdf-page-0 { size: 297.0mm 209.9mm; margin: 0; }\n@page pdf-page-1 { size: 209.9mm 297.0mm; margin: 0; }');
+  expect(imp.images.map(([l, h]) => [l, h])).toEqual([[2338, 1652], [1652, 2338]]);   // 200 ppp
+  for (const [, , n] of imp.images) expect(n).toBeGreaterThan(1000);        // le texte de la page est là
+  await page.emulateMedia({ media: 'print' });                               // à l'impression : les pages seules
+  await expect(page.locator('#pdf-impression')).toBeVisible();
+  await expect(page.locator('.pdf-module')).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+  await expect(page.locator('#pdf-impression')).toBeHidden();                // à l'écran : rien ne change
+  await page.emulateMedia({ media: null });                                  // sinon page.pdf garderait « screen »
+  // Impression réelle de Chromium (page.pdf) : autant de feuilles que de pages, chacune à la taille de sa page ;
+  // elle se termine par « afterprint », qui range tout
+  const imprime = await page.pdf({ preferCSSPageSize: true });
+  expect(await page.evaluate(async o => {
+    const d = await (await MPDS.pdfjs.ouvrir(new Uint8Array(o).buffer)).promise, r = [];
+    for (let i = 1; i <= d.numPages; i++) { const v = (await d.getPage(i)).getViewport({ scale: 1 }); r.push([Math.round(v.width), Math.round(v.height)]); }
+    return r;
+  }, [...imprime])).toEqual([[842, 595], [595, 842]]);
+  await expect(page.locator('#pdf-impression')).toHaveCount(0);
+  await expect(page.locator('#pdf-impression-pages')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.classList.contains('pdf-imprime'))).toBe(false);
+  expect(await page.title()).toBe(titre);
+  await expect(page.locator('#pdf-modif')).toHaveText('● Modifications non enregistrées');   // imprimer n'est pas enregistrer
+});
+
+test('imprimer : Ctrl+P imprime le document, même depuis un champ ; sans document, le navigateur garde Ctrl+P', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await intercepterImpression(page);
+  await page.locator('#pdf-vide').focus();
+  await page.keyboard.press('Control+p');                                    // aucun document : rien d'intercepté
+  expect(await page.evaluate(() => __impressions.length)).toBe(0);
+  await ouvrirDoc(page, 'a.pdf', 1);
+  await page.locator('#pdf-scene').focus();
+  await page.keyboard.press('Control+p');
+  await expect(page.locator('#pdf-etat')).toContainText('« a.pdf » envoyé à l\'impression.');
+  await page.evaluate(() => dispatchEvent(new Event('afterprint')));
+  await page.locator('#pdf-num').focus();                                    // champ du numéro de page
+  await page.keyboard.press('Control+p');
+  await expect.poll(() => page.evaluate(() => __impressions.length)).toBe(2);
+  expect(await page.evaluate(() => __impressions.map(i => i.images.length))).toEqual([1, 1]);
+});
+
+// Une page A4, deux carrés noirs dessinés par des annotations : à gauche « imprimer, ne pas afficher » (F = Print | NoView),
+// à droite « afficher, ne pas imprimer » (F = 0)
+async function pdfDrapeaux() {
+  const doc = await P.PDFDocument.create(), ctx = doc.context, p = doc.addPage([595, 842]);
+  const ap = ctx.register(ctx.stream('0 0 0 rg 0 0 100 100 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 100] }));
+  for (const [x, F] of [[50, 4 | 32], [445, 0]]) {
+    p.node.addAnnot(ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [x, 400, x + 100, 500], F, AP: { N: ap } })));
+  }
+  return [...await doc.save()];
+}
+
+test('imprimer : les annotations du PDF suivent leurs règles d\'impression (à imprimer présente, écran seulement absente)', async ({ page }) => {
+  await page.evaluate(o => MPDS.envoyer(new File([new Uint8Array(o)], 'drapeaux.pdf'), 'pdf'), await pdfDrapeaux());
+  await expect(page.locator('#pdf-canvas')).toBeVisible();
+  await intercepterImpression(page);
+  await bouton(page, 'Imprimer').click();
+  await expect(page.locator('#pdf-etat')).toContainText('envoyé à l\'impression.');
+  // pixels sombres de chaque moitié de l'image imprimée (zone restée en place : « afterprint » n'a pas eu lieu)
+  const [gauche, droite] = await page.locator('#pdf-impression img').evaluate(i => {
+    const cv = document.createElement('canvas'); cv.width = i.naturalWidth; cv.height = i.naturalHeight;
+    const c = cv.getContext('2d'); c.drawImage(i, 0, 0);
+    const moitie = x => { const d = c.getImageData(x, 0, cv.width / 2, cv.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] < 100) n++; return n; };
+    return [moitie(0), moitie(cv.width / 2)];
+  });
+  expect(gauche).toBeGreaterThan(50000);                                    // carré de 100 pt à 200 ppp : ≈ 77 000 px
+  expect(droite).toBe(0);
+});
+
+test('imprimer : « Fermer » pendant la préparation abandonne l\'impression ; rien ne reste', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await intercepterImpression(page);
+  // le rendu d'impression attend un signal du test (PDF.js relit le document à imprimer : getPage retenu)
+  await page.evaluate(() => {
+    window.__attente = new Promise(ok => { window.__libre = ok; });
+    const ouvrir = MPDS.pdfjs.ouvrir;
+    MPDS.pdfjs.ouvrir = async (...a) => {
+      const t = await ouvrir(...a);   // tâche de chargement PDF.js
+      return { promise: t.promise.then(d => { const g = d.getPage.bind(d); d.getPage = async i => { await __attente; return g(i); }; return d; }) };
+    };
+  });
+  await bouton(page, 'Imprimer').click();
+  await expect(page.locator('#pdf-etat')).toContainText('Préparation de l\'impression');
+  await page.locator('#pdf-fermer').click();
+  await expect(page.locator('.pdf-module')).toHaveAttribute('data-etat', 'vide');
+  await page.evaluate(() => __libre());
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => __impressions.length)).toBe(0);
+  await expect(page.locator('#pdf-impression')).toHaveCount(0);
+  await expect(page.locator('#pdf-etat')).toHaveText('');
+  expect(await page.evaluate(() => document.documentElement.classList.contains('pdf-imprime'))).toBe(false);
 });
