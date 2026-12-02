@@ -51,21 +51,35 @@
       modif.textContent = ouvert && modele.modifie ? '● Modifications non enregistrées' : '';
     }
 
+    // Un bouton activé au clavier peut se désactiver (action en cours, bout de liste, plus qu'une page) : le focus ne
+    // doit pas tomber sur <body>. Il revient au bouton s'il est actif, sinon au voisin actif le plus proche du groupe.
+    function garderFocus(el) {
+      const a = document.activeElement;
+      if (a && a !== document.body && !a.disabled) return;
+      const frat = [...el.parentElement.querySelectorAll('button')], i = frat.indexOf(el);
+      const cible = frat.filter(x => !x.disabled).sort((x, y) => Math.abs(frat.indexOf(x) - i) - Math.abs(frat.indexOf(y) - i) || frat.indexOf(y) - frat.indexOf(x))[0];
+      if (cible) cible.focus();
+    }
+    const sur = (el, f) => el.addEventListener('click', async () => {
+      const clavier = document.activeElement === el;
+      try { await f(); } finally { if (clavier) garderFocus(el); }
+    });
+
     // Les actions de page visent la sélection, sinon la page courante
     const agir = f => () => {
       try { f(); } catch (err) { ctx.message(err.message, true); }
       ctx.rafraichir({ rendre: true });
     };
-    b.gauche.addEventListener('click', agir(() => modele.pivoter(modele.cibles(ctx.courante()), -90)));
-    b.droite.addEventListener('click', agir(() => modele.pivoter(modele.cibles(ctx.courante()), 90)));
-    b.supprimer.addEventListener('click', agir(() => modele.supprimer(modele.cibles(ctx.courante()))));
+    sur(b.gauche, agir(() => modele.pivoter(modele.cibles(ctx.courante()), -90)));
+    sur(b.droite, agir(() => modele.pivoter(modele.cibles(ctx.courante()), 90)));
+    sur(b.supprimer, agir(() => modele.supprimer(modele.cibles(ctx.courante()))));
     const deplacer = sens => () => { const c = ctx.courante(); modele.deplacer(modele.liste[c - 1], c - 1 + sens); ctx.rafraichir({}); };
     // Le bouton cliqué se désactive : le focus passe à l'autre
     const cocher = (oui, suivant) => () => { modele.toutCocher(oui); ctx.rafraichir({}); suivant().focus(); };
     b.tout.addEventListener('click', cocher(true, () => b.aucune));
     b.aucune.addEventListener('click', cocher(false, () => b.tout));
-    b.monter.addEventListener('click', deplacer(-1));
-    b.descendre.addEventListener('click', deplacer(1));
+    sur(b.monter, deplacer(-1));
+    sur(b.descendre, deplacer(1));
     // Compresser : panneau sous l'en-tête (compression.js)
     const compression = MPDS.pdfCompression.creer({ modele, apres: barreDoc.closest('.pdf-entete'), nom: ctx.nom, message: ctx.message });
     b.compresser.addEventListener('click', () => compression.basculer());
@@ -92,12 +106,12 @@
         return false;
       } finally { occupe = false; maj(); }
     }
-    b.enregistrer.addEventListener('click', async () => {
+    sur(b.enregistrer, async () => {
       const v = modele.version;   // une modification faite pendant l'export laisse l'indicateur allumé
       const caviarde = modele.liste.some(p => p.annots.some(a => a.type === 'caviar'));
       if (await exporter(modele.liste.slice(), caviarde ? 'caviardé' : 'modifié')) { modele.enregistre(v); maj(); }
     });
-    b.extraire.addEventListener('click', () => exporter(modele.liste.filter(p => modele.selection.has(p)), 'extrait'));
+    sur(b.extraire, () => exporter(modele.liste.filter(p => modele.selection.has(p)), 'extrait'));
     // Passerelle : le document tel qu'affiché (pages, annotations, formulaire) part au convertisseur,
     // en mémoire, sous le nom d'origine (le .md portera ce nom)
     b.markdown.addEventListener('click', () => exporter(modele.liste.slice(), '',
@@ -106,7 +120,7 @@
       (octets, nom, avis) => MPDS.envoyer(new File([octets], nom.replace(/\.pdf$/i, '') + '.pdf', { type: 'application/pdf' }), 'convertir', { avis })));
 
     // Imprimer : le document tel qu'il serait enregistré (impression.js) ; titre sans « .pdf » (le navigateur l'ajoute)
-    b.imprimer.addEventListener('click', () => exporter(modele.liste.slice(), '',
+    sur(b.imprimer, () => exporter(modele.liste.slice(), '',
       (octets, nom, avis, valide) => MPDS.pdfImpression.imprimer(octets, nom.replace(/\.pdf$/i, ''),
         (k, n) => ctx.message('Préparation de l\'impression : page ' + k + ' / ' + n + '…'), valide),
       'envoyé à l\'impression.'));

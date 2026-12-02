@@ -2,7 +2,7 @@
 // l'en-tête), où les PDF glissés à la chaîne s'ajoutent au lieu de remplacer le document, et où le panneau Pages
 // devient une planche de petites miniatures groupées par fichier (pdf.css, miniatures.js). Rien n'est stocké.
 // Dépend de depot.js. Publie MPDS.pdfFusion.creer(ctx).
-//   ctx = { modele, module, zone (#pdf-fusion), bouton, jeton() (ouverture en cours), ouvrirTous(fichiers),
+//   ctx = { modele, module, zone (#pdf-fusion), bouton, jeton() (remplacement du document), ouvrirTous(fichiers),
 //           surAjout(source, première page ajoutée), rafraichir(), message(texte, erreur) }
 (() => {
   'use strict';

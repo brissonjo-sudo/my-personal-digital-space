@@ -14,7 +14,7 @@
   let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null, lecture = null, signets = null;   // annot : annotations (outils.js)
   let page = 1, courante = null, zoom = 1, ajuste = true;   // page : position (1-based) ; courante : sa page du modèle
   let baseAffichee = null;   // viewport (échelle 1) de la page à l'écran
-  let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
+  let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, jetonRemplacement = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
 
   const bornes = (v, min, max) => Math.min(max, Math.max(min, v));
   const SAISIE = /^(INPUT|TEXTAREA|SELECT)$/;
@@ -135,6 +135,7 @@
 
   function fermerDocument() {
     jetonRendu++;
+    jetonRemplacement++;   // le document est remplacé ou fermé : les ajouts du mode fusion en cours sont abandonnés
     annulerRendu();
     lecture.annuler();
     annot.vider(); formulaire.vider(); signets.vider(); miniatures.fermer(); actions.fermer(); q.scene.replaceChildren();
@@ -161,7 +162,8 @@
   const messageErreur = err => message(raison(err), true);
 
   // erreurs (plusieurs fichiers) : un fichier illisible y est nommé, sans message, et ouvrir renvoie null
-  async function ouvrir(fichier, erreurs) {
+  // remplace : reçoit le jeton de remplacement du document ouvert (les ajouts qui suivent ne visent que lui)
+  async function ouvrir(fichier, erreurs, remplace) {
     if (!fichier || typeof fichier.arrayBuffer !== 'function') return false;
     const mon = ++jetonOuverture;
     etat(modele.liste.length ? 'pret' : 'chargement');
@@ -181,6 +183,7 @@
       return false;
     }
     fermerDocument();                    // détruit l'ancien document
+    if (remplace) remplace.jeton = jetonRemplacement;
     modele.ouvrir(source); formulaire.detecter(source);
     page = 1; courante = modele.liste[0]; zoom = 1; ajuste = true;
     q.nom.textContent = fichier.name;
@@ -199,10 +202,10 @@
   async function ouvrirTous(fichiers) {
     const erreurs = [];
     for (let i = 0; i < fichiers.length; i++) {
-      const ouverture = ouvrir(fichiers[i], erreurs), mon = jetonOuverture;   // jeton de cette ouverture, pris avant tout await
-      const ok = await ouverture;
+      const remplace = {};   // jeton du document que CETTE ouverture met en place (une autre ouverture, refusée ou échouée, n'y change rien)
+      const ok = await ouvrir(fichiers[i], erreurs, remplace);
       if (ok === null) continue;
-      if (ok) await fusion.ajouter(fichiers.slice(i + 1), erreurs, mon);
+      if (ok) await fusion.ajouter(fichiers.slice(i + 1), erreurs, remplace.jeton);
       return;
     }
     message(erreurs.join(' '), true);   // aucun fichier lisible
@@ -264,7 +267,7 @@
       suivre: async (source, dest) => { if (await lecture.suivre(source, dest)) montrerScene(); } });
     annot = MPDS.pdfOutils.creer({ modele, barre: q['barre-annot'], aller: allerA, majBarre, message });
     fusion = MPDS.pdfFusion.creer({
-      modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonOuverture,
+      modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonRemplacement,
       rafraichir: () => { if (modele.liste.length) rafraichir(); },
       surAjout: (source, premiere) => { formulaire.detecter(source); suivre(premiere); },
     });

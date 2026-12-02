@@ -781,3 +781,70 @@ test('imprimer : « Fermer » pendant la préparation abandonne l\'impression ; 
   await expect(page.locator('#pdf-etat')).toHaveText('');
   expect(await page.evaluate(() => document.documentElement.classList.contains('pdf-imprime'))).toBe(false);
 });
+
+// ---- Fusion tronquée, focus clavier, source sans page ----
+test('fusion en cours : un fichier refusé ou une ouverture annulée ne tronque pas la fusion', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await retenirLents(page);
+  await deposer(page, [['base.pdf', 1], ['b.pdf', 1], ['lent.pdf', 1]]);     // ouvre base, ajoute b puis lent
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+  await deposer(page, [['notes.txt', 0]]);                                   // refusé : le document n'est pas remplacé
+  await expect(page.locator('#pdf-etat')).toContainText('n\'est pas un PDF');
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.dismiss(); });
+  await deposer(page, [['autre.pdf', 1]]);                                   // modifications à garder : ouverture refusée
+  await expect.poll(() => dialogues.length).toBe(1);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await expect(page.locator('#pdf-etat')).toContainText('2 pages ajoutées depuis 2 fichiers');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['base 1', 'b 1', 'lent 1']);
+});
+
+test('focus clavier : il reste dans la barre après Enregistrer, Imprimer, Extraire, Supprimer, Monter', async ({ page }) => {
+  await ouvrirDoc(page, 'foc.pdf', 3);
+  const telecharger = async nom => {
+    await bouton(page, nom).focus();
+    await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    await expect(page.locator('#pdf-etat')).toContainText('« ');
+  };
+  await telecharger('Enregistrer le PDF');
+  await expect(bouton(page, 'Enregistrer le PDF')).toBeFocused();
+  await coche(page, 1).check();
+  await telecharger('Extraire la sélection');
+  await expect(bouton(page, 'Extraire la sélection')).toBeFocused();
+  await intercepterImpression(page);
+  await bouton(page, 'Imprimer').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#pdf-etat')).toContainText('envoyé à l\'impression');
+  await expect(bouton(page, 'Imprimer')).toBeFocused();
+  await coche(page, 1).uncheck();
+  // bout de liste : le bouton cliqué se désactive, le focus passe au voisin actif
+  await bouton(page, 'Descendre la page').click();                           // page 2
+  await bouton(page, 'Monter la page').focus();
+  await page.keyboard.press('Enter');                                        // page 1 : « Monter » inactif
+  await expect(bouton(page, 'Monter la page')).toBeDisabled();
+  await expect(bouton(page, 'Descendre la page')).toBeFocused();
+  await bouton(page, 'Supprimer').focus();
+  await page.keyboard.press('Enter');
+  await bouton(page, 'Supprimer').focus();
+  await page.keyboard.press('Enter');                                        // reste une page : « Supprimer » inactif
+  await expect(page.locator('#pdf-nb')).toHaveText('1 page');
+  await expect(bouton(page, 'Supprimer')).toBeDisabled();
+  await expect(bouton(page, 'Pivoter à droite')).toBeFocused();
+});
+
+test('supprimer toutes les pages d\'un fichier ajouté : sa source est retirée, « Sans perte » redevient possible', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await modeFusion(page).click();
+  await deposer(page, [['b.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await coche(page, 1).check(); await coche(page, 2).check();               // les deux pages de a.pdf
+  await bouton(page, 'Supprimer').click();
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await bouton(page, 'Compresser').click();
+  await bouton(page, 'Calculer').click();
+  await expect(page.locator('#pdf-comp-image')).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('#pdf-comp-sans-perte')).toContainText('Sans perte');
+  await expect(page.locator('#pdf-comp-sans-perte')).not.toContainText('indisponible');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['b 1']);
+});
