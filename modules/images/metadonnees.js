@@ -62,7 +62,10 @@
       const e = ifd + 2 + 12 * k;
       if (e + 12 > t.length) break;
       const tag = u16(e);
-      if (tag === 0x0112) { const v = u16(e + 8); if (v >= 1 && v <= 8) info.orientation = v; }
+      if (tag === 0x0112 && !info.vu) {   // la PREMIÈRE entrée compte (le navigateur ignore les suivantes) ; la lecture continue pour le GPS
+        info.vu = true;
+        const v = u16(e + 8); if (v >= 1 && v <= 8) info.orientation = v;
+      }
       if (tag === 0x8825) info.gps = true;
     }
   }
@@ -95,12 +98,13 @@
       if ((m === 0xE0 && commence(d, 'JFIF\0')) || (m === 0xEE && commence(d, 'Adobe'))) {
         // en-tête fixe : JFIF 14 octets (vignette 0 × 0), Adobe 12 octets ; le reste (vignette, texte) est retiré
         const jfif = m === 0xE0, n = jfif ? 14 : 12;
-        if (d.length < n) throw illisible();
-        const court = new Uint8Array(4 + n);
-        court.set([0xFF, m, 0, n + 2]); court.set(d.subarray(0, n), 4);
-        if (jfif) court.fill(0, 16, 18);   // largeur et hauteur de la vignette
-        garde.push(court);
-        if (d.length > n || (jfif && (d[12] || d[13]))) retires.add(jfif ? 'vignette ou données ajoutées (JFIF)' : 'données ajoutées (Adobe)');
+        const court = d.length < n ? null : new Uint8Array(4 + n);   // segment trop court : facultatif, retiré (pas de refus)
+        if (court) {
+          court.set([0xFF, m, 0, n + 2]); court.set(d.subarray(0, n), 4);
+          if (jfif) court.fill(0, 16, 18);   // largeur et hauteur de la vignette
+          garde.push(court);
+        }
+        if (!court || d.length > n || (jfif && (d[12] || d[13]))) retires.add(jfif ? 'vignette ou données ajoutées (JFIF)' : 'données ajoutées (Adobe)');
       } else if (technique(m) || appGarde(m, d)) garde.push(o.subarray(p, fin));
       else if ((m >= 0xE0 && m <= 0xEF) || m === 0xFE) {
         if (m === 0xE1 && commence(d, 'Exif\0')) lireExif(d.subarray(6), info);
@@ -127,14 +131,15 @@
   function png(o) {
     const garde = [o.subarray(0, 8)], retires = new Set(), info = { orientation: 1, gps: false };
     const illisible = () => echec('Structure PNG inattendue : image non modifiée.');
-    let p = 8, premier = true;
+    let p = 8, premier = true, avantIdat = true, exifVu = false;
     for (;;) {
       if (p + 12 > o.length) throw illisible();   // pas de bloc IEND : fichier tronqué
       const n = ((o[p] << 24) | (o[p + 1] << 16) | (o[p + 2] << 8) | o[p + 3]) >>> 0, type = ascii(o, p + 4, 4);
       const fin = p + 12 + n;
       if (!/^[A-Za-z]{4}$/.test(type) || fin > o.length || (premier && type !== 'IHDR')) throw illisible();
       premier = false;
-      if (type === 'eXIf') lireExif(o.subarray(p + 8, p + 8 + n), info);
+      if (type === 'IDAT') avantIdat = false;
+      if (type === 'eXIf' && avantIdat && !exifVu) { exifVu = true; lireExif(o.subarray(p + 8, p + 8 + n), info); }   // seul le premier eXIf, avant IDAT, est appliqué
       if (GARDES.has(type)) garde.push(o.subarray(p, fin));
       else if (o[p + 4] & 0x20) retires.add(NOMS_PNG[type] || 'bloc ' + type);   // bloc auxiliaire (minuscule)
       else throw echec('Bloc PNG indispensable inconnu (' + type + ') : image non modifiée.');
@@ -144,7 +149,7 @@
     // Le navigateur applique l'orientation de l'eXIf (pas celle d'un EXIF réécrit à la main : le PNG n'en garde aucun) :
     // retirer le bloc redresserait ou renverserait l'image. Réencodage par l'appelant, orientation appliquée.
     if (info.orientation !== 1) return null;
-    return { octets: assembler(garde), type: 'image/png', retires: [...retires], orientation: 1, gps: false };
+    return { octets: assembler(garde), type: 'image/png', retires: [...retires], orientation: 1, gps: info.gps };
   }
 
   // Image animée : APNG (bloc acTL avant les données) ou WebP animé (drapeau d'animation de VP8X, ou bloc ANIM)

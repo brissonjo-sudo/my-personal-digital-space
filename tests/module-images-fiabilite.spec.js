@@ -101,3 +101,56 @@ test('animations : APNG et WebP animé réencodés → avis « première image s
   expect(r.apngMeta).toEqual([]);
   expect(r.apngMetaGardeAnimation).toBe(true);
 });
+
+test('PNG : un eXIf qui contient une position GPS est signalé comme tel', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = await MPDS.imgTraitement.traiter(await Fab.pngExifs('g.png', [[0x0112, 1], [0x8825, 0]]), { mode: 'meta' });
+    return t.retires;
+  });
+  expect(r).toEqual(['EXIF (dont la position GPS)']);
+});
+
+// Deux orientations (3 puis 1) : le navigateur applique la première, et le fichier produit doit avoir le même aspect
+for (const [nom, exifs] of [['deux blocs eXIf (3 puis 1)', [[[0x0112, 3]], [[0x0112, 1]]]], ['deux entrées 0x0112 dans un eXIf (3 puis 1)', [[[0x0112, 3], [0x0112, 1]]]]]) {
+  test(`PNG avec ${nom} : même aspect que l'affichage`, async ({ page }) => {
+    const r = await page.evaluate(async exifs => {
+      const f = await Fab.pngExifs('d.png', ...exifs);
+      const pixels = async b => {
+        const bm = await createImageBitmap(b, { imageOrientation: 'from-image' });
+        const c = Object.assign(document.createElement('canvas'), { width: bm.width, height: bm.height }), g = c.getContext('2d');
+        g.drawImage(bm, 0, 0);
+        return { w: bm.width, h: bm.height, px: [...g.getImageData(0, 0, bm.width, bm.height).data] };
+      };
+      const t = await MPDS.imgTraitement.traiter(f, { mode: 'meta' });
+      return { affiche: await pixels(f), sortie: await pixels(t.blob) };
+    }, exifs);
+    expect(r.sortie).toEqual(r.affiche);
+  });
+}
+
+test('JPEG : un JFIF de 10 octets (trop court) est retiré, le fichier produit reste lisible', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 });
+    c.getContext('2d').fillRect(0, 0, 8, 8);
+    const base = new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9))).arrayBuffer());
+    let reste = base.subarray(2);
+    if (reste[0] === 0xFF && reste[1] === 0xE0) reste = reste.subarray(2 + ((reste[2] << 8) | reste[3]));
+    const court = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0, 12, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 0, ...reste]);
+    const t = await MPDS.imgTraitement.traiter(new File([court], 'c.jpg', { type: 'image/jpeg' }), { mode: 'meta' });
+    return { retires: t.retires, dims: [t.w, t.h] };
+  });
+  expect(r.retires).toEqual(['vignette ou données ajoutées (JFIF)']);
+  expect(r.dims).toEqual([8, 8]);
+});
+
+test('PNG : seul le premier eXIf compte ; l\'orientation d\'un second bloc est ignorée comme le fait le navigateur', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const f = await Fab.pngExifs('s.png', [[0x8825, 0]], [[0x0112, 3]]);
+    const t = await MPDS.imgTraitement.traiter(f, { mode: 'meta' });
+    const bm = await createImageBitmap(f, { imageOrientation: 'from-image' });
+    return { retires: t.retires, avis: t.avis, aspect: [bm.width, bm.height], sortie: [t.w, t.h] };
+  });
+  expect(r.retires).toEqual(['EXIF (dont la position GPS)']);   // retrait sans perte : pas de réencodage inutile
+  expect(r.avis).toEqual([]);
+  expect(r.sortie).toEqual(r.aspect);
+});

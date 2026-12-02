@@ -334,8 +334,16 @@
     return { apng, anime: coller(octetsDe('RIFF'), le(corps.length, 4), corps), webpFixe: webp };
   }
 
+  // PNG 4 × 2 avec un bloc eXIf par argument ; chaque eXIf est une liste d'entrées [étiquette, valeur] (0x0112 : orientation, 0x8825 : GPS)
+  async function pngExifs(nom, ...exifs) {
+    const base = await photoCanvas(4, 2, 'image/png');
+    const tiff = entrees => [0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, entrees.length,
+      ...entrees.flatMap(([e, v]) => [e >> 8, e & 255, 0, e === 0x0112 ? 3 : 4, 0, 0, 0, 1, ...(e === 0x0112 ? [0, v, 0, 0] : [0, 0, 0, v])]), 0, 0, 0, 0];
+    return new File([coller(base.subarray(0, 33), ...exifs.map(x => blocPng('eXIf', tiff(x))), base.subarray(33))], nom, { type: 'image/png' });
+  }
+
   window.Fab = {
-    PNG_B64, texte, pdf, pdfScanne, imageTexte, classeur, jpegAvecMeta, pngAvecMeta, pngExif, animees, blocPng, segmentJpeg,
+    PNG_B64, texte, pdf, pdfScanne, imageTexte, classeur, jpegAvecMeta, pngAvecMeta, pngExif, pngExifs, animees, blocPng, segmentJpeg,
     docx, docxPara, docxImage,
     pptx, pptxTitre, pptxCorps, pptxZone, pptxTableau, pptxImage,
     odt, odp,
