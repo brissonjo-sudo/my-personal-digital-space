@@ -24,6 +24,7 @@ const PRECACHE = [
   './commun/style.css',
   './commun/coeur.js',
   './commun/icones.js',
+  './commun/korpus.svg',
   './commun/polices/source-serif-4-latin-600-normal.woff2',
   './commun/polices/source-sans-3-latin-400-normal.woff2',
   './commun/polices/source-sans-3-latin-600-normal.woff2',
