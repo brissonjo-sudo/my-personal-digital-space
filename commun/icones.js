@@ -27,6 +27,7 @@
     'tout-cocher': ['M4 4h16v16H4z', 'M8 12l3 3 5-6'],
     'tout-decocher': ['M4 4h16v16H4z'],
     extraire: [DOC, 'M12 18v-6M9.5 14.5L12 12l2.5 2.5'],
+    imprimer: ['M6 9V3h12v6', 'M6 18H4V10h16v8h-2', 'M6 14h12v7H6z'],
     enregistrer: ['M5 3h11l3 3v15H5z', 'M8 3v5h7V3M8 21v-7h8v7'],
     markdown: ['M3 6h18v12H3z', 'M7 15V9l2.5 3L12 9v6M17 9v6m0 0l-2-2m2 2l2-2'],
     precedent: ['M15 6l-6 6 6 6'],

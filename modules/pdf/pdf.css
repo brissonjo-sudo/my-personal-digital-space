@@ -2,6 +2,18 @@
    Classes et ids préfixés pdf-. Jetons : commun/style.css (--page* = feuille du document, claire dans les deux thèmes). */
 .pdf-module { display: flex; flex-direction: column; height: 100vh; min-height: 24rem; }
 
+/* ---- Impression (impression.js) : les pages seules, une par feuille à la taille de la page du PDF. Marge de 4 mm
+   dans la feuille : rien n'est coupé par la zone non imprimable des imprimantes. ---- */
+#pdf-impression { display: none; }
+@media print {
+  html.pdf-imprime, html.pdf-imprime body { background: #fff !important; min-height: 0; margin: 0; padding: 0; }
+  html.pdf-imprime body > :not(#pdf-impression) { display: none !important; }
+  html.pdf-imprime #pdf-impression { display: block; }
+  .pdf-feuille { display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 4mm; overflow: hidden; break-after: page; }
+  .pdf-feuille:last-child { break-after: auto; }
+  .pdf-feuille img { max-width: 100%; max-height: 100%; }
+}
+
 /* ---- En-tête : document, navigation, actions ---- */
 .pdf-entete {
   display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; padding: .75rem 1.5rem;
@@ -127,6 +139,8 @@
   .pdf-entete .pdf-sep, .pdf-barre-annot .pdf-sep { display: none; }
   .pdf-entete .pdf-btn:not(.pdf-btn-icone), .pdf-barre-annot .pdf-btn:not(.pdf-btn-icone) { padding: .3rem .55rem; }
   .pdf-barre-annot { padding-top: .35rem; padding-bottom: .35rem; }
+  .pdf-entete .pdf-btn-compact { width: 2.5rem; padding: 0; }
+  .pdf-btn-compact .pdf-btn-texte { display: none; }
 }
 
 /* ---- Mode fusion (fusion.js) : le panneau Pages devient une planche de petites miniatures, groupées par

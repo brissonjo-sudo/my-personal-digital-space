@@ -201,6 +201,8 @@
   // ---- Clavier : seulement si le module est affiché et hors champ de saisie ----
   function surTouche(e) {
     if (MPDS.actif() !== ID || !modele.liste.length || e.altKey || e.metaKey) return;
+    // Ctrl+P : le document, pas l'écran de l'application (même depuis un champ)
+    if (e.ctrlKey && !e.shiftKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); actions.imprimer(); return; }
     const c = e.target;
     if (c && (SAISIE.test(c.tagName) || c.isContentEditable)) return;
     let fait = true;
