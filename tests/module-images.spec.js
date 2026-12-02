@@ -408,3 +408,18 @@ test('vignette : un vrai PNG sans type MIME garde sa vignette, un SVG sans type 
   expect(await src(0)).toBeNull();
   expect(await page.evaluate(() => window.__types)).toEqual(['image/png']);   // type canonique détecté, jamais celui d'origine
 });
+
+test('vignette : lecture des octets refusée (fichier devenu illisible) : aucune erreur de page, pas de vignette', async ({ page }) => {
+  const erreurs = [];
+  page.on('pageerror', e => erreurs.push(e.message));
+  await ouvrirImages(page);
+  await page.evaluate(() => {
+    const f = new File(['x'], 'c.png', { type: '' });
+    f.slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('illisible', 'NotReadableError')) });
+    MPDS.envoyer(f, 'images');
+  });
+  await expect(page.locator('.img-item')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(await page.locator('.img-item img').getAttribute('src')).toBeNull();
+  expect(erreurs).toEqual([]);
+});

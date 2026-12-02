@@ -121,7 +121,7 @@
     e.li.replaceChildren(vignette, infos, actions);
   }
 
-  // Type MIME vide ou faux : la vignette suit le format lu dans les octets, Blob recréé au type canonique (jamais le type d'origine)
+  // Type MIME vide ou non raster : la vignette suit le format lu dans les octets, Blob recréé au type canonique (jamais le type d'origine)
   async function vignetteParOctets(e) {
     const f = MPDS.imgMeta.format(new Uint8Array(await e.fichier.slice(0, 32).arrayBuffer()));
     if (!f || !elements.includes(e)) return;
@@ -135,7 +135,7 @@
     for (const f of liste.slice(0, Math.max(0, place))) {
       const e = { fichier: f, url: RASTER.test(f.type) ? URL.createObjectURL(f) : '', li: el('li', { className: 'img-item' }), dims: '', resultat: null };
       elements.push(e); dessiner(e); q.liste.append(e.li);
-      if (!e.url) vignetteParOctets(e);
+      if (!e.url) vignetteParOctets(e).catch(() => {});   // lecture refusée : pas de vignette
     }
     message(liste.length > place ? 'Au plus ' + MAX_IMAGES + ' images à la fois : ' + (liste.length - Math.max(0, place)) + ' non ajoutée(s).' : '');
     majEtat();
