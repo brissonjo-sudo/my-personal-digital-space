@@ -212,6 +212,20 @@ test('une migration restée incomplète est reprise à la navigation suivante : 
   expect(await page.evaluate(async u => (await (await fetch(u)).text()), ocr)).toBe('ocr');
 });
 
+test('navigation : le cache d\'une version plus récente (en cours d\'installation) n\'est ni vidé ni supprimé', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  const url = await sw.evaluate(async () => {
+    const u = OCR_PREFIXES[0] + '9.9.9/recent.js';
+    await (await caches.open('mpds-v999')).put(u, new Response('recent'));
+    return u;
+  });
+  await page.goto('index.html');   // navigation racine servie par le worker actuel, plus ancien
+  await page.waitForTimeout(1000);
+  expect(await sw.evaluate(async u => ({ garde: (await caches.keys()).includes('mpds-v999'), entree: !!(await (await caches.open('mpds-v999')).match(u)) }), url)).toEqual({ garde: true, entree: true });
+});
+
 test('OCR disponible hors-ligne après un premier usage', async ({ page, context }) => {
   test.setTimeout(240_000);
   await ouvrirApp(page);

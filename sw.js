@@ -123,9 +123,12 @@ self.addEventListener('install', event => {
 // on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
 // shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
 // Une copie qui échoue (quota…) laisse l'ancien cache en place : la migration est reprise à la navigation suivante (voir fetch).
-async function migrer() {
+// toutes : à l'activation, toute autre version ; à la navigation, seulement les plus anciennes (l'ancien worker
+// ne doit pas vider le cache d'une version plus récente en cours d'installation). Nom non numérique : NaN, non touché.
+const numero = n => Number(n.slice(PREFIXE.length + 1));   // 'mpds-v8' → 8
+async function migrer(toutes) {
   const courant = await caches.open(VERSION);
-  for (const n of (await caches.keys()).filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
+  for (const n of (await caches.keys()).filter(n => n.startsWith(PREFIXE) && n !== VERSION && (toutes || numero(n) < numero(VERSION)))) {
     let complet = true;
     try {
       const ancien = await caches.open(n);
@@ -144,7 +147,7 @@ async function migrer() {
 
 self.addEventListener('activate', event => {
   // claim() dans tous les cas : un échec de migration ne doit pas empêcher l'activation
-  event.waitUntil(migrer().catch(() => {}).finally(() => self.clients.claim()));
+  event.waitUntil(migrer(true).catch(() => {}).finally(() => self.clients.claim()));
 });
 
 // Réseau d'abord, revalidé auprès du serveur : un fetch ordinaire passe par le cache HTTP
