@@ -11,7 +11,7 @@
 
   let racine = null, module = null, q = null;   // section du module, son conteneur, éléments par nom
   const modele = MPDS.pdfPages.creer();          // pages affichées : [{ source, index, rotation }]
-  let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null;   // annot : annotations (outils.js)
+  let miniatures = null, actions = null, annot = null, formulaire = null, fusion = null, lecture = null;   // annot : annotations (outils.js)
   let page = 1, courante = null, zoom = 1, ajuste = true;   // page : position (1-based) ; courante : sa page du modèle
   let tacheRendu = null, jetonRendu = 0, jetonOuverture = 0, tailleScene = 0, erreurRendu = false, arriveeVoulue = null;
 
@@ -76,6 +76,7 @@
       q.scene.replaceChildren(feuille);
       if (arriveeVoulue) { q.scene.scrollTop = arriveeVoulue === 'bas' ? q.scene.scrollHeight : 0; arriveeVoulue = null; }
       formulaire.poser(feuille, entree, p, base);   // couche de saisie du formulaire (asynchrone)
+      lecture.poser(feuille, entree, p, base, p.getViewport({ scale: zoom, rotation }));   // texte à copier, liens (asynchrone)
       tailleScene = q.scene.clientWidth;
       if (erreurRendu) { erreurRendu = false; message(''); }   // l'alerte d'une page illisible ne survit pas à la suivante
     } catch (err) {
@@ -241,6 +242,7 @@
       rafraichir, message,
     });
     formulaire = MPDS.pdfFormulaire.creer({ modele, bandeau: q['bandeau-form'], message, majBarre, rafraichir });
+    lecture = MPDS.pdfLecture.creer({ modele, aller: allerA, message });
     annot = MPDS.pdfOutils.creer({ modele, barre: q['barre-annot'], aller: allerA, majBarre, message });
     fusion = MPDS.pdfFusion.creer({
       modele, module, zone: q.fusion, bouton: actions.boutonFusion, message, ouvrirTous, jeton: () => jetonOuverture,
