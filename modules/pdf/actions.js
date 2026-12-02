@@ -55,7 +55,7 @@
     // liste, plus qu'une page). Il revient au bouton, sinon au bouton de repli ci-dessous. Jamais « Supprimer » ni
     // « Enregistrer » en repli : une touche Entrée de plus ne doit rien détruire.
     const REPLI = { tout: 'aucune', aucune: 'tout', gauche: 'droite', droite: 'gauche', monter: 'descendre', descendre: 'monter',
-      supprimer: 'droite', extraire: 'aucune', imprimer: 'enregistrer', enregistrer: 'imprimer' };
+      supprimer: 'droite', extraire: 'aucune', imprimer: 'droite', enregistrer: 'imprimer' };
     function garderFocus(avant) {
       const a = document.activeElement;
       if (!avant || avant === document.body || (a && a !== document.body && !a.disabled)) return;   // un champ pris entre-temps reste à l'utilisateur

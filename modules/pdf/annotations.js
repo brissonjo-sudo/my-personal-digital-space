@@ -55,7 +55,10 @@
       // Page retirée : ses commandes ne seront jamais rejouées ; on les oublie pour ne pas retenir son fichier
       purger() {
         for (const pile of [faits, defaits]) {
-          for (const c of pile) if (c.op === 'lot') c.cmds = c.cmds.filter(vivante);
+          for (const c of pile) if (c.op === 'lot') {
+            c.cmds = c.cmds.filter(vivante);
+            if (c.cmds.length) c.page = c.cmds[0].page;   // la tête du lot ne doit pas retenir une page supprimée
+          }
           pile.splice(0, pile.length, ...pile.filter(vivante));
         }
       },
