@@ -22,7 +22,7 @@
   function creer(ctx) {
     const { modele, barre, barreDoc, modif } = ctx;
     const b = {};
-    let occupe = false;
+    let occupe = false, jeton = 0;   // jeton : incrémenté quand le document est fermé ou remplacé
     for (const [cle, libelle, icone, zone, classe] of BOUTONS) {
       const el = document.createElement('button');
       el.type = 'button'; el.className = 'pdf-btn ' + (classe || ''); el.id = 'pdf-act-' + cle;
@@ -71,19 +71,23 @@
     b.compresser.addEventListener('click', () => compression.basculer());
 
     // Construit le PDF des pages données et le livre (téléchargement par défaut, peut être asynchrone) ; erreurs
-    // (bibliothèque, export) affichées. fait : fin du message de réussite
+    // (bibliothèque, export) affichées. fait : fin du message de réussite. livrer reçoit valide() : faux si le document
+    // a été fermé ou remplacé entre-temps ; on se tait alors (l'écran montre un autre document, ou rien)
     async function exporter(pages, suffixe, livrer = MPDS.pdfExport.telecharger, fait = suffixe ? 'enregistré.' : 'envoyé au module Convertir.') {
+      const mon = jeton, valide = () => mon === jeton;
       occupe = true; maj();
       ctx.message('Préparation du PDF…');
       try {
         const nom = suffixe ? MPDS.pdfExport.nomSortie(ctx.nom(), suffixe) : ctx.nom();
         const avis = [], avisFichier = [];   // sur le contenu (suivent le fichier) ; sur le fichier PDF seulement
-        await livrer(await MPDS.pdfExport.construire(pages, avis, avisFichier, modele.termes), nom, avis);
+        await livrer(await MPDS.pdfExport.construire(pages, avis, avisFichier, modele.termes), nom, avis, valide);
+        if (!valide()) return false;
         const tous = [...avis, ...avisFichier];   // un terme caviardé encore lisible : affiché comme une erreur
         ctx.message('« ' + nom + ' » ' + fait + tous.map(a => ' ' + a).join(''),
           tous.some(a => a.includes(MPDS.pdfRecherche.LISIBLE)));
         return true;
       } catch (err) {
+        if (!valide()) return false;
         ctx.message('L\'export a échoué : ' + (err.message || err), true);
         return false;
       } finally { occupe = false; maj(); }
@@ -103,11 +107,14 @@
 
     // Imprimer : le document tel qu'il serait enregistré (impression.js) ; titre sans « .pdf » (le navigateur l'ajoute)
     b.imprimer.addEventListener('click', () => exporter(modele.liste.slice(), '',
-      (octets, nom) => MPDS.pdfImpression.imprimer(octets, nom.replace(/\.pdf$/i, ''),
-        (k, n) => ctx.message('Préparation de l\'impression : page ' + k + ' / ' + n + '…')),
+      (octets, nom, avis, valide) => MPDS.pdfImpression.imprimer(octets, nom.replace(/\.pdf$/i, ''),
+        (k, n) => ctx.message('Préparation de l\'impression : page ' + k + ' / ' + n + '…'), valide),
       'envoyé à l\'impression.'));
 
-    return { maj, fermer: compression.fermer, boutonFusion: b.fusion, imprimer() { if (!b.imprimer.disabled) b.imprimer.click(); } };
+    // Document fermé ou remplacé (visionneuse.js, fermerDocument) : exports et impression en cours abandonnés
+    function fermer() { jeton++; compression.fermer(); }
+
+    return { maj, fermer, boutonFusion: b.fusion, imprimer() { if (!b.imprimer.disabled) b.imprimer.click(); } };
   }
 
   MPDS.pdfActions = { creer };
