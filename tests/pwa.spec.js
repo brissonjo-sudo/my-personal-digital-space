@@ -61,6 +61,54 @@ test('une page d\'erreur visitée ne remplace pas l\'application hors-ligne', as
   await expect(page.locator('#zone-depot')).toBeVisible();
 });
 
+// L'ancien outil (même origine github.io) purge à son activation les caches qui ne sont pas les siens
+test('hors-ligne reconstruit après une purge de tous les caches', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
+  await page.reload();   // en ligne : le SW doit remettre en cache libs, icône et manifeste
+  await page.waitForFunction(async c => {
+    const u = (await (await caches.open(c)).keys()).map(r => r.url);
+    return ['mammoth.browser.min.js', 'pdf.min.js', 'xlsx.full.min.js', 'icone.svg'].every(f => u.some(x => x.endsWith(f)));
+  }, CACHE);
+
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => window.pdfjsLib && window.XLSX && window.mammoth);
+});
+
+test('un changement de VERSION garde les fichiers mis en cache au premier usage (OCR, HEIC…)', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  const garde = await sw.evaluate(async ([v]) => {
+    const ocr = OCR_PREFIXES[0] + 'ancien/worker.min.js', autre = 'https://exemple.test/autre.js';
+    const vieux = await caches.open('mpds-v0'); await vieux.put(ocr, new Response('ocr')); await vieux.put(autre, new Response('x'));
+    await caches.open('autre-outil');
+    self.dispatchEvent(new ExtendableEvent('activate'));   // rejoue l'activation de la nouvelle version
+    for (let i = 0; i < 50 && (await caches.keys()).includes('mpds-v0'); i++) await new Promise(r => setTimeout(r, 100));
+    const cache = await caches.open(v);
+    return { ocr: !!(await cache.match(ocr)), autre: !!(await cache.match(autre)), vieux: (await caches.keys()).includes('mpds-v0'), tiers: (await caches.keys()).includes('autre-outil') };
+  }, [CACHE]);
+  expect(garde).toEqual({ ocr: true, autre: false, vieux: false, tiers: true });
+});
+
+test('la page d\'un sous-dossier ne remplace pas index.html en cache', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  // le serveur de test renvoie 404 pour un dossier : on simule un listing 200 (python -m http.server)
+  await sw.evaluate(() => {
+    const f = self.fetch;
+    self.fetch = (r, i) => new URL(r.url || r).pathname.endsWith('/commun/') ? Promise.resolve(new Response('<h1>Listing</h1>', { headers: { 'Content-Type': 'text/html' } })) : f.call(self, r, i);
+  });
+  const reponse = await page.goto('commun/');
+  expect(await reponse.text()).toContain('Listing');
+  const index = await sw.evaluate(async c => (await (await caches.open(c)).match('./index.html')).text(), CACHE);
+  expect(index).not.toContain('Listing');
+  expect(index).toContain('mpds-contenu');
+});
+
 test('OCR disponible hors-ligne après un premier usage', async ({ page, context }) => {
   test.setTimeout(240_000);
   await ouvrirApp(page);

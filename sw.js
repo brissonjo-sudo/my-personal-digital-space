@@ -88,6 +88,8 @@ const PRECACHE = [
 const PRECACHE_OPTIONNEL = ['https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js', 'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js'];
 
 const LOCAUX = new Set(PRECACHE.filter(u => /^\.\/.+\.(js|css|woff2)$/.test(u)).map(u => new URL(u, self.location).href));
+// Fichiers du précache hors coquille locale : remis en cache à la volée si un cache a été purgé (voir fetch)
+const PRECACHES = new Set([...PRECACHE, ...PRECACHE_OPTIONNEL].map(u => new URL(u, self.location).href));
 
 // OCR, lecture HEIC (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
@@ -113,7 +115,19 @@ self.addEventListener('activate', event => {
     const noms = await caches.keys();
     // L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
     // toucher à ses caches, seulement aux anciennes versions des nôtres.
-    await Promise.all(noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION).map(n => caches.delete(n)));
+    // Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
+    // on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
+    const courant = await caches.open(VERSION);
+    for (const n of noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
+      const ancien = await caches.open(n);
+      for (const req of await ancien.keys()) {
+        if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
+          const rep = await ancien.match(req);
+          if (rep) await courant.put(req, rep);
+        }
+      }
+      await caches.delete(n);
+    }
     await self.clients.claim();
   })());
 });
@@ -132,9 +146,10 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const reseau = await frais(req);
-        // Seule la vraie page est conservée : une 404 ou une autre page visitée
-        // remplacerait sinon l'application hors-ligne.
-        if (reseau.ok && /\/(index\.html)?$/.test(new URL(req.url).pathname)) {
+        // Seule la vraie page (racine de l'application) est conservée : une 404, un listing de dossier
+        // ou une autre page visitée remplacerait sinon l'application hors-ligne.
+        const chemin = new URL(req.url).pathname, racine = new URL('./', self.registration.scope).pathname;
+        if (reseau.ok && (chemin === racine || chemin === racine + 'index.html')) {
           (await caches.open(VERSION)).put('./index.html', reseau.clone());
         }
         return reseau;
@@ -167,8 +182,9 @@ self.addEventListener('fetch', event => {
     if (enCache) return enCache;
     const reponse = await fetch(req);
     // Fichiers de l'OCR (~5 Mo), pdf-lib et marked (versions épinglées) : téléchargés au premier
-    // usage seulement, puis conservés pour un usage hors-ligne.
-    if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && (reponse.ok || reponse.type === 'opaque')) {
+    // usage seulement, puis conservés pour un usage hors-ligne. Le précache est aussi reconstitué ici
+    // (cache purgé par l'ancien outil, même origine) : sans cela, plus rien hors-ligne avant la prochaine VERSION.
+    if ((OCR_PREFIXES.some(p => req.url.startsWith(p)) || PRECACHES.has(req.url)) && (reponse.ok || reponse.type === 'opaque')) {
       const cache = await caches.open(VERSION);
       await cache.put(req, reponse.clone());
     }
