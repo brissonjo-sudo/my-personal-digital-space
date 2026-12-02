@@ -51,18 +51,22 @@
       modif.textContent = ouvert && modele.modifie ? '● Modifications non enregistrées' : '';
     }
 
-    // Un bouton activé au clavier peut se désactiver (action en cours, bout de liste, plus qu'une page) : le focus ne
-    // doit pas tomber sur <body>. Il revient au bouton s'il est actif, sinon au voisin actif le plus proche du groupe.
-    function garderFocus(el) {
+    // Le focus clavier ne doit pas tomber sur <body> quand le bouton activé se désactive (action en cours, bout de
+    // liste, plus qu'une page). Il revient au bouton, sinon au bouton de repli ci-dessous. Jamais « Supprimer » ni
+    // « Enregistrer » en repli : une touche Entrée de plus ne doit rien détruire.
+    const REPLI = { tout: 'aucune', aucune: 'tout', gauche: 'droite', droite: 'gauche', monter: 'descendre', descendre: 'monter',
+      supprimer: 'droite', extraire: 'aucune', imprimer: 'enregistrer', enregistrer: 'imprimer' };
+    function garderFocus(avant) {
       const a = document.activeElement;
-      if (a && a !== document.body && !a.disabled) return;
-      const frat = [...el.parentElement.querySelectorAll('button')], i = frat.indexOf(el);
-      const cible = frat.filter(x => !x.disabled).sort((x, y) => Math.abs(frat.indexOf(x) - i) - Math.abs(frat.indexOf(y) - i) || frat.indexOf(y) - frat.indexOf(x))[0];
+      if (!avant || avant === document.body || (a && a !== document.body && !a.disabled)) return;   // un champ pris entre-temps reste à l'utilisateur
+      const cle = Object.keys(b).find(k => b[k] === avant);
+      const cible = [avant, b[REPLI[cle]], b.droite, b.gauche].find(x => x && x.isConnected && !x.disabled);
       if (cible) cible.focus();
     }
+    // avant : l'élément qui avait le focus au départ (le bouton cliqué, ou le champ d'où part Ctrl+P)
     const sur = (el, f) => el.addEventListener('click', async () => {
-      const clavier = document.activeElement === el;
-      try { await f(); } finally { if (clavier) garderFocus(el); }
+      const avant = document.activeElement;
+      try { await f(); } finally { garderFocus(avant); }
     });
 
     // Les actions de page visent la sélection, sinon la page courante

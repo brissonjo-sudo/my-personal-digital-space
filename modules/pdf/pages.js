@@ -52,7 +52,8 @@
         if (!retirees.size) return;
         if (liste.every(p => retirees.has(p))) throw new Error('Impossible de supprimer la dernière page du document.');
         for (let i = liste.length - 1; i >= 0; i--) if (retirees.has(liste[i])) { selection.delete(liste[i]); liste.splice(i, 1); }
-        // Une source sans plus aucune page n'a plus d'utilité : document PDF.js et octets sont libérés
+        // Une source sans plus aucune page est retirée du modèle et son document PDF.js détruit (ses octets sont
+        // libérés avec lui, dès que formulaire.js et l'historique d'annulation l'ont aussi oubliée)
         for (let i = sources.length - 1; i >= 0; i--) {
           if (!liste.some(p => p.source === sources[i])) { sources[i].doc.destroy().catch(() => {}); sources.splice(i, 1); }
         }

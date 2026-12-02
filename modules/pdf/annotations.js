@@ -52,6 +52,13 @@
       peutAnnuler: () => faits.some(vivante),
       peutRetablir: () => defaits.some(vivante),
       vider() { faits = []; defaits = []; },
+      // Page retirée : ses commandes ne seront jamais rejouées ; on les oublie pour ne pas retenir son fichier
+      purger() {
+        for (const pile of [faits, defaits]) {
+          for (const c of pile) if (c.op === 'lot') c.cmds = c.cmds.filter(vivante);
+          pile.splice(0, pile.length, ...pile.filter(vivante));
+        }
+      },
     };
   }
 

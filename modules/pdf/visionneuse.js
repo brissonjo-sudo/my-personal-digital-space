@@ -77,7 +77,7 @@
       q.scene.replaceChildren(feuille);
       baseAffichee = base;
       if (arriveeVoulue) { placer(arriveeVoulue); arriveeVoulue = null; }
-      formulaire.poser(feuille, entree, p, base);   // couche de saisie du formulaire (asynchrone)
+      formulaire.poser(feuille, entree, p, base).catch(() => {});   // couche de saisie du formulaire (asynchrone ; source détruite entre-temps : rien)
       lecture.poser(feuille, entree, p, base, p.getViewport({ scale: zoom, rotation }));   // texte à copier, liens (asynchrone)
       tailleScene = q.scene.clientWidth;
       if (erreurRendu) { erreurRendu = false; message(''); }   // l'alerte d'une page illisible ne survit pas à la suivante
@@ -126,6 +126,7 @@
     page = i >= 0 ? i + 1 : bornes(page, 1, modele.liste.length);
     courante = modele.liste[page - 1];
     miniatures.rafraichir();
+    annot.purger();   // les commandes d'annulation des pages retirées ne retiennent plus leur fichier
     signets.maj();   // un fichier dont toutes les pages sont retirées perd ses signets
     const n = modele.liste.length;
     q.nb.textContent = n === 1 ? '1 page' : n + ' pages';
@@ -162,8 +163,8 @@
   const messageErreur = err => message(raison(err), true);
 
   // erreurs (plusieurs fichiers) : un fichier illisible y est nommé, sans message, et ouvrir renvoie null
-  // remplace : reçoit le jeton de remplacement du document ouvert (les ajouts qui suivent ne visent que lui)
-  async function ouvrir(fichier, erreurs, remplace) {
+  // Renvoie le jeton de remplacement du document mis en place (les ajouts qui suivent ne visent que lui) : toujours > 0
+  async function ouvrir(fichier, erreurs) {
     if (!fichier || typeof fichier.arrayBuffer !== 'function') return false;
     const mon = ++jetonOuverture;
     etat(modele.liste.length ? 'pret' : 'chargement');
@@ -183,7 +184,7 @@
       return false;
     }
     fermerDocument();                    // détruit l'ancien document
-    if (remplace) remplace.jeton = jetonRemplacement;
+    const jeton = jetonRemplacement;
     modele.ouvrir(source); formulaire.detecter(source);
     page = 1; courante = modele.liste[0]; zoom = 1; ajuste = true;
     q.nom.textContent = fichier.name;
@@ -194,7 +195,7 @@
     message('');
     rafraichir();
     await afficher();
-    return true;
+    return jeton;
   }
 
   // Plusieurs fichiers choisis ou déposés : le premier lisible s'ouvre (remplace le document), les suivants y sont
@@ -202,10 +203,9 @@
   async function ouvrirTous(fichiers) {
     const erreurs = [];
     for (let i = 0; i < fichiers.length; i++) {
-      const remplace = {};   // jeton du document que CETTE ouverture met en place (une autre ouverture, refusée ou échouée, n'y change rien)
-      const ok = await ouvrir(fichiers[i], erreurs, remplace);
-      if (ok === null) continue;
-      if (ok) await fusion.ajouter(fichiers.slice(i + 1), erreurs, remplace.jeton);
+      const jeton = await ouvrir(fichiers[i], erreurs);   // celui du document que CETTE ouverture met en place
+      if (jeton === null) continue;
+      if (jeton) await fusion.ajouter(fichiers.slice(i + 1), erreurs, jeton);
       return;
     }
     message(erreurs.join(' '), true);   // aucun fichier lisible
@@ -314,7 +314,7 @@
     if (!ok) return ok;
     if (options.nonEnregistre) { modele.marquerModifie(); actions.maj(); }
     if (options.avis && options.avis.length) message(options.avis.join(' '), true);
-    return ok;
+    return true;
   }
 
   MPDS.enregistrer({ id: ID, titre: 'PDF', icone: 'pdf', monter, demonter, surFichier });
