@@ -67,8 +67,8 @@
     const famille = it => { const f = (tc.styles[it.fontName] || {}).fontFamily; return FAMILLES.test(f) ? f : 'sans-serif'; };
     let texte = '';
     const carte = [];
-    items.forEach((it, i) => {
-      [...it.str].forEach((c, j) => { for (const n of car(c, texte)) { texte += n; carte.push(n === ' ' ? null : [i, j]); } });
+    items.forEach((it, i) => {   // carte : une entrée par unité UTF-16 du texte (indexOf et length les comptent ainsi)
+      [...it.str].forEach((c, j) => { for (const n of car(c, texte)) { texte += n; for (let u = 0; u < n.length; u++) carte.push(n === ' ' ? null : [i, j]); } });
       if (finDeLigne && it.hasEOL && texte && !texte.endsWith(' ')) { texte += ' '; carte.push(null); }
     });
     // Zones des caractères debut..fin-1 : une barre par morceau de texte, soudées sur une même ligne

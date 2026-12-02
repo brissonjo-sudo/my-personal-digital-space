@@ -124,6 +124,11 @@ test.beforeEach(async ({ page }) => {
         p1.node.set(N('Contents'), ctx.register(PDFLib.PDFRawStream.of(ctx.obj({ Filter: 'FlateDecode' }), new TextEncoder().encode('pas du zlib'))));
         p2.node.set(N('Contents'), cs(ctx, 'q /Im2 Do Q'));
       },
+      // la page gardée cite /Im2 comme étiquette (BMC, BDC), comme nom de propriétés (BDC) et comme nom de police (Tf) : ce n'est pas l'image /Im2 (secrète) de la page retirée
+      etiquette: ({ d, ctx, f, p1, p2 }) => {
+        heritees(d, ctx, p1, p2, ctx.obj({ Font: { F1: f.ref, Im2: f.ref }, XObject: { Im2: img(ctx, 'SECRETIMG') } }),
+          '/Im2 BMC /Im2 <</MCID 0>> BDC /Span /Im2 BDC BT /Im2 9 Tf 10 100 Td (VISIBLE) Tj ET EMC EMC EMC');
+      },
       // pages « importées » (embedPdf, comme pdfpages ou iText) : chaque page devient un formulaire dont /Resources est le dictionnaire hérité entier
       embed: async ({ d }) => {
         const { PDFDocument, PDFName } = PDFLib, s = await PDFDocument.create(), c = s.context, f = await s.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -185,6 +190,10 @@ test('motif de pavage et masque doux : leurs /Resources partagées ne ramènent 
 test('police Type3 à /Resources partagées', async ({ page }) => { await sansFuite(page, 'type3', 'aaa'); });
 test('apparence (/AP) d\'une annotation gardée à /Resources partagées', async ({ page }) => { await sansFuite(page, 'ap'); });
 test('action /Hide vers une annotation de la page retirée (sans /P) : la note ne revient pas', async ({ page }) => { await sansFuite(page, 'hide'); });
+
+test("nom employé comme étiquette ou comme police : l'image homonyme de la page retirée n'est pas gardée (octets du fichier produit)", async ({ page }) => {
+  await sansFuite(page, 'etiquette');
+});
 
 test('contenu illisible : le caviardage est refusé ; sans caviardage, ressources gardées et avis', async ({ page }) => {
   const r = await exporter(page, 'illisible');
@@ -255,18 +264,29 @@ test('garde-fou sur le fichier produit : une image sur une clé inconnue de la p
   expect(r.cav.erreur).toContain('Caviardage impossible à garantir : le fichier contiendrait 1 image');
 });
 
-test('lecteur de contenu : commentaires, chaînes, chaînes hexadécimales, images en ligne et noms échappés', async ({ page }) => {
+test("lecteur de contenu : noms rangés par catégorie selon l'opérateur ; commentaires, chaînes, images en ligne et noms échappés", async ({ page }) => {
   const r = await page.evaluate(() => {
-    const j = s => [...MPDS.pdfRessources.jetons(s)].sort();
+    const j = s => Object.fromEntries(Object.entries(MPDS.pdfRessources.jetons(s)).filter(([, v]) => v.size).map(([k, v]) => [k, [...v].sort()]));
     return [
       j('/A 1 Tf % /B (dans un commentaire)\n/C Do'),
       j('(voir /Im2 \\) /X (imbriqué /Y)) /Z Do'),
       j('<2F496D32> /W Do'),
+      j('/Im#31 Do /F#20x gs /S0 sh /C1 cs /C2 CS 0.5 /P1 scn /P2 SCN'),
+      j('/T BMC /T2 <</MCID 0 /K /Dans>> BDC /Span /Prop BDC /Point MP /Point2 <</A [/B]>> DP'),
+      j('/Inconnu ri /Autre /Machin zz'),
       j('q BI /W 8 /CS /G ID \u0000 /Cache \u0001 EI Q /Apres Do'),
-      j('/Im#31 Do /F#20x gs'),
+      j('BI /W 8 /CS /Seul ID sans fin /Cache Do'),
     ];
   });
-  expect(r).toEqual([['A', 'C'], ['Z'], ['W'], ['Apres', 'CS', 'G', 'W'], ['F x', 'Im1']]);
+  const tous = (...n) => Object.fromEntries(['XObject', 'Font', 'ExtGState', 'Pattern', 'Shading', 'ColorSpace', 'Properties'].map(k => [k, n]));
+  expect(r[0]).toEqual({ Font: ['A'], XObject: ['C'] });
+  expect(r[1]).toEqual({ XObject: ['Z'] });
+  expect(r[2]).toEqual({ XObject: ['W'] });
+  expect(r[3]).toEqual({ XObject: ['Im1'], ExtGState: ['F x'], Shading: ['S0'], ColorSpace: ['C1', 'C2'], Pattern: ['P1', 'P2'] });
+  expect(r[4]).toEqual({ Properties: ['Prop'] });   // étiquettes (BMC, MP) et noms des dictionnaires en ligne : aucune catégorie
+  expect(r[5]).toEqual(tous('Autre', 'Machin'));   // opérateur inconnu : toutes catégories ; « ri » : aucune
+  expect(r[6]).toEqual({ ...tous('CS', 'G', 'W'), XObject: ['Apres', 'CS', 'G', 'W'] });   // dictionnaire d'image en ligne : toutes catégories
+  expect(r[7]).toEqual(tous('CS', 'Cache', 'Seul', 'W'));   // EI introuvable : tout le reste compte
 });
 
 test('garde-fou : une image qu\'aucune page n\'atteint dans le fichier produit est comptée', async ({ page }) => {
@@ -281,6 +301,18 @@ test('garde-fou : une image qu\'aucune page n\'atteint dans le fichier produit e
     return [avant, MPDS.pdfRessources.controler(c, d.getPages()).images];
   });
   expect(r).toEqual([1, 0]);   // Im2 n'est pas citée : orpheline ; citée : plus aucune
+});
+
+test("garde-fou : une image nommée seulement comme étiquette ou comme police est orpheline ; affichée par Do, elle ne l'est plus", async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, PDFName, StandardFonts } = PDFLib, d = await PDFDocument.create(), c = d.context, f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([200, 200]);
+    const im = c.register(c.stream('A'.padEnd(64, '.'), { Type: 'XObject', Subtype: 'Image', Width: 8, Height: 8, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }));
+    p.node.set(PDFName.of('Resources'), c.obj({ Font: { Im1: f.ref }, XObject: { Im1: im } }));
+    const n = contenu => { p.node.set(PDFName.of('Contents'), c.register(c.stream(contenu))); return MPDS.pdfRessources.controler(c, d.getPages()).images; };
+    return [n('/Im1 BMC /Im1 <</MCID 0>> BDC BT /Im1 9 Tf 10 10 Td (x) Tj ET EMC EMC'), n('/Im1 BMC q /Im1 Do Q EMC')];
+  });
+  expect(r).toEqual([1, 0]);
 });
 
 test('métadonnées de la page gardée (/PieceInfo, /Thumb) et perles (/B) : absentes du fichier caviardé', async ({ page }) => {

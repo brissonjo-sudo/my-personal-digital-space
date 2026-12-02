@@ -493,3 +493,23 @@ test('mot coupé par un trait d\'union en fin de ligne : trouvé, zone sur les d
   expect(couvre(740, 72, r.finPONT)).toBe(true);
   expect(r.avis.join('|')).toContain('reste lisible');
 });
+
+test('caractère hors plan multilingue avant le terme (😀) : la zone couvre l\'occurrence entière, recherche et données personnelles', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    // Faux page PDF.js : un morceau de texte, police générique sans-serif
+    const faux = str => ({ getAnnotations: async () => [], getTextContent: async () => ({ items: [{ str, transform: [12, 0, 0, 12, 50, 100], width: 200, height: 12, fontName: 'f', hasEOL: false }], styles: { f: { fontFamily: 'sans-serif' } } }) });
+    const c = document.createElement('canvas').getContext('2d'); c.font = '100px sans-serif';
+    const w = ch => c.measureText(ch).width;
+    const R = MPDS.pdfRecherche, mail = 'jean@exemple.fr';
+    const a = await R.chercherPage(faux('😀dupont'), R.normaliser('dupont')), b = await R.chercherDonnees(faux('😀' + mail));
+    const att = (s, zs) => { const tot = [...s].reduce((t, ch) => t + w(ch), 0), g = 200 * w('😀') / tot; return { x0: 50 + g - 3, x1: 250 + 3, zs }; };
+    return { a: att('😀dupont', a.zones), n: a.n, b: att('😀' + mail, b.zones), nb: b.n };
+  });
+  // le rectangle commence au début de l'occurrence (juste après l'emoji, marge de 3 pt comprise) et va jusqu'au bout du morceau
+  for (const [k, v] of [['recherche', r.a], ['données', r.b]]) {
+    expect([k, v.zs.length]).toEqual([k, 1]);
+    expect([k, Math.abs(v.zs[0].x - v.x0) < 1]).toEqual([k, true]);
+    expect([k, Math.abs(v.zs[0].x + v.zs[0].w - v.x1) < 1]).toEqual([k, true]);
+  }
+  expect([r.n, r.nb]).toEqual([1, 1]);
+});
