@@ -1,0 +1,5 @@
+<svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Korpus">
+  <line x1="92" y1="80" x2="92" y2="176" stroke="#F7F8FA" stroke-width="22" stroke-linecap="square"/>
+  <line x1="103" y1="128" x2="164" y2="80" stroke="#12B886" stroke-width="22" stroke-linecap="square"/>
+  <line x1="103" y1="128" x2="164" y2="176" stroke="#12B886" stroke-width="22" stroke-linecap="square"/>
+</svg>

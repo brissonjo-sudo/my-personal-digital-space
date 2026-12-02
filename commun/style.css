@@ -125,10 +125,10 @@ h1, h2 { font-family: var(--police-titre); font-weight: 600; }
   background: var(--rail); color: var(--rail-ink); padding: 1rem .5rem;
 }
 .rail :focus-visible { outline-color: var(--rail-focus); }
+/* Marque : symbole Korpus (traits de la variante sombre), sur un fond translucide qui laisse voir le rail */
 .rail-marque {
-  width: 2.5rem; height: 2.5rem; margin-bottom: .9rem; display: grid; place-content: center;
-  background: var(--rail-actif); color: var(--rail-actif-ink); border-radius: var(--radius);
-  font: 600 1.1rem var(--police-titre);
+  flex: none; display: block; width: 3.5rem; height: 3.5rem; margin-bottom: .9rem;
+  background: rgba(255, 255, 255, .12); border-radius: 22%;
 }
 .rail-liste { list-style: none; display: flex; flex-direction: column; gap: .25rem; width: 100%; }
 .rail-lien, .rail-attente {
@@ -145,7 +145,7 @@ h1, h2 { font-family: var(--police-titre); font-weight: 600; }
 @media (max-width: 600px) {
   .mpds { flex-direction: column; }
   .rail { position: static; width: auto; height: auto; flex-direction: row; padding: .4rem .5rem; overflow: visible; }
-  .rail-marque { margin: 0 .5rem 0 0; width: 2.25rem; height: 2.25rem; }
+  .rail-marque { margin: 0 .5rem 0 0; width: 2.75rem; height: 2.75rem; }   /* hauteur des liens : la barre ne grandit pas */
   .rail-liste { flex-direction: row; width: auto; }
   .rail-lien { flex-direction: row; gap: .5rem; min-height: 2.75rem; padding: .4rem .75rem; }
   .rail-sep, .rail-attente-liste { display: none; }
