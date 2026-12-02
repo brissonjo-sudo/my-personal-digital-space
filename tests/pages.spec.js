@@ -5,6 +5,7 @@
 const fs = require('fs');
 const { test, expect, ouvrirApp } = require('./aide');
 const { pdfChiffre, pdfChiffreAes256 } = require('./pdf-chiffre');
+const P = require('@cantoo/pdf-lib');
 
 test.beforeEach(async ({ page }) => { await ouvrirApp(page); });
 
@@ -726,4 +727,57 @@ test('imprimer : Ctrl+P imprime le document, même depuis un champ ; sans docume
   await page.keyboard.press('Control+p');
   await expect.poll(() => page.evaluate(() => __impressions.length)).toBe(2);
   expect(await page.evaluate(() => __impressions.map(i => i.images.length))).toEqual([1, 1]);
+});
+
+// Une page A4, deux carrés noirs dessinés par des annotations : à gauche « imprimer, ne pas afficher » (F = Print | NoView),
+// à droite « afficher, ne pas imprimer » (F = 0)
+async function pdfDrapeaux() {
+  const doc = await P.PDFDocument.create(), ctx = doc.context, p = doc.addPage([595, 842]);
+  const ap = ctx.register(ctx.stream('0 0 0 rg 0 0 100 100 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 100] }));
+  for (const [x, F] of [[50, 4 | 32], [445, 0]]) {
+    p.node.addAnnot(ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [x, 400, x + 100, 500], F, AP: { N: ap } })));
+  }
+  return [...await doc.save()];
+}
+
+test('imprimer : les annotations du PDF suivent leurs règles d\'impression (à imprimer présente, écran seulement absente)', async ({ page }) => {
+  await page.evaluate(o => MPDS.envoyer(new File([new Uint8Array(o)], 'drapeaux.pdf'), 'pdf'), await pdfDrapeaux());
+  await expect(page.locator('#pdf-canvas')).toBeVisible();
+  await intercepterImpression(page);
+  await bouton(page, 'Imprimer').click();
+  await expect(page.locator('#pdf-etat')).toContainText('envoyé à l\'impression.');
+  // pixels sombres de chaque moitié de l'image imprimée (zone restée en place : « afterprint » n'a pas eu lieu)
+  const [gauche, droite] = await page.locator('#pdf-impression img').evaluate(i => {
+    const cv = document.createElement('canvas'); cv.width = i.naturalWidth; cv.height = i.naturalHeight;
+    const c = cv.getContext('2d'); c.drawImage(i, 0, 0);
+    const moitie = x => { const d = c.getImageData(x, 0, cv.width / 2, cv.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] < 100) n++; return n; };
+    return [moitie(0), moitie(cv.width / 2)];
+  });
+  expect(gauche).toBeGreaterThan(50000);                                    // carré de 100 pt à 200 ppp : ≈ 77 000 px
+  expect(droite).toBe(0);
+});
+
+test('imprimer : « Fermer » pendant la préparation abandonne l\'impression ; rien ne reste', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await intercepterImpression(page);
+  // le rendu d'impression attend un signal du test (PDF.js relit le document à imprimer : getPage retenu)
+  await page.evaluate(() => {
+    window.__attente = new Promise(ok => { window.__libre = ok; });
+    const ouvrir = MPDS.pdfjs.ouvrir;
+    MPDS.pdfjs.ouvrir = async (...a) => {
+      const t = await ouvrir(...a);   // tâche de chargement PDF.js
+      return { promise: t.promise.then(d => { const g = d.getPage.bind(d); d.getPage = async i => { await __attente; return g(i); }; return d; }) };
+    };
+  });
+  await bouton(page, 'Imprimer').click();
+  await expect(page.locator('#pdf-etat')).toContainText('Préparation de l\'impression');
+  await page.locator('#pdf-fermer').click();
+  await expect(page.locator('.pdf-module')).toHaveAttribute('data-etat', 'vide');
+  await page.evaluate(() => __libre());
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => __impressions.length)).toBe(0);
+  await expect(page.locator('#pdf-impression')).toHaveCount(0);
+  await expect(page.locator('#pdf-etat')).toHaveText('');
+  expect(await page.evaluate(() => document.documentElement.classList.contains('pdf-imprime'))).toBe(false);
 });
