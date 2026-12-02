@@ -55,3 +55,36 @@ test('EPUB sans description du livre (content.opf) : erreur claire', async ({ pa
   expect(r.journal[0].statut).toBe('err');
   expect(r.journal[0].msg).toBe('Erreur : Fichier EPUB invalide (description du livre introuvable).');
 });
+
+// Chapitre XHTML : <title/>, <script/> ou <style/> auto-fermants ne doivent pas avaler la suite du fichier
+test('chapitre XHTML avec élément auto-fermant (<title/>, <script/>, <style/>) ou mal formé : contenu conservé', async ({ page }) => {
+  const mds = await page.evaluate(async () => {
+    const cas = ['<title/>', '<script type="text/javascript" src="x.js"/>', '<style type="text/css"/>', '<title>a</title><meta charset="utf-8">'];
+    const out = [];
+    for (const [i, tete] of cas.entries()) {
+      const zip = new JSZip();
+      zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+      zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+      zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>' + tete + '</head>' +
+        '<body><h1>Chapitre</h1><p>Texte important' + (i === 3 ? '&nbsp;' : ' ') + 'ici.</p></body></html>');
+      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], `livre${i}.epub`)]);
+      const r = resultats.find(x => x.nom === `livre${i}.epub`);
+      out.push(r ? r.md : document.querySelector('.journal-item:last-child .journal-msg').textContent);
+    }
+    return out;
+  });
+  for (const md of mds) expect(md).toContain('## Chapitre\n\nTexte important');
+});
+
+test('EPUB : les lignes « # » d\'un bloc de code ne sont pas décalées, les vrais titres le sont', async ({ page }) => {
+  const md = await page.evaluate(async () => {
+    const zip = new JSZip();
+    zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+    zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
+    zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>' +
+      '<h1>Un</h1><h5>Cinq <i>fort</i></h5><h6>Six</h6><pre><code># commentaire\n## autre\nx = 1</code></pre></body></html>');
+    await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], 'code.epub')]);
+    return resultats[0].md;
+  });
+  expect(md).toBe('# code\n\n## Un\n\n###### Cinq *fort*\n\n###### Six\n\n```\n# commentaire\n## autre\nx = 1\n```\n');
+});

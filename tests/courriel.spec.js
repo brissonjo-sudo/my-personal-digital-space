@@ -132,3 +132,44 @@ test('fichier qui n\'est pas un courriel : message clair', async ({ page }) => {
   expect(r.journal[0].statut).toBe('err');
   expect(r.journal[0].msg).toBe('Erreur : Courriel vide ou illisible.');
 });
+
+test('nom de pièce jointe avec « # » : lien complet, et l\'aperçu retrouve l\'image', async ({ page }) => {
+  const eml = [
+    'From: a@mairie.fr',
+    'Subject: PV',
+    'Content-Type: multipart/mixed; boundary="ext"',
+    '',
+    '--ext',
+    'Content-Type: multipart/related; boundary="int"',
+    '',
+    '--int',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<p><img src="cid:p@m" alt="Plan"></p>',
+    '--int',
+    'Content-Type: image/png',
+    'Content-Transfer-Encoding: base64',
+    'Content-ID: <p@m>',
+    'Content-Disposition: inline; filename="plan #2.png"',
+    '',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    '--int--',
+    '',
+    '--ext',
+    'Content-Type: application/pdf',
+    'Content-Transfer-Encoding: base64',
+    'Content-Disposition: attachment; filename="PV #3.pdf"',
+    '',
+    b64('%PDF-1.4 contenu'),
+    '--ext--',
+  ].join('\r\n');
+  const r = await page.evaluate(async eml => {
+    await traiterFichiers([Fab.texte('pv.eml', eml)]);
+    const { md, images } = resultats[0];
+    const href = /!\[Plan\]\(([^)]*)\)/.exec(md)[1];
+    return { md, href, trouvee: !!MPDS.markdown.image(href, images) };
+  }, eml);
+  expect(r.md).toContain('- [PV #3.pdf](pieces-jointes/pv/PV%20%233.pdf)');
+  expect(r.href).toBe('pieces-jointes/pv/plan%20%232.png');
+  expect(r.trouvee).toBe(true);
+});

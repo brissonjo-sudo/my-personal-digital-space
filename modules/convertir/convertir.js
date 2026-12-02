@@ -64,6 +64,7 @@ function lireCommeArrayBuffer(fichier) {
 // de rapport à l'extraction du ZIP). Réinitialisés par « Vider ».
 const nomsSortie     = new Set();
 const dossiersImages = new Set();
+let generation = 0;   // +1 à chaque « Vider » : une conversion commencée avant n'ajoute plus rien
 
 function reserverUnique(ensemble, base) {
   let candidat = base, n = 2;
@@ -814,8 +815,8 @@ function partiesMime(brut, acc = [], profondeur = 0) {
 // Fichiers extraits : « image », ou « fichier » s'il y a des pièces jointes (courriel)
 const motFichiers = fichiers => fichiers.some(f => f.chemin.startsWith('pieces-jointes/')) ? 'fichier' : 'image';
 
-// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses encodés)
-const lienFichier = chemin => encodeURI(chemin).replace(/[()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses, # et ? encodés)
+const lienFichier = chemin => encodeURI(chemin).replace(/[()#?]/g,c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
 // .eml → Markdown : en-têtes, corps (HTML de préférence, via convHtml), images
 // intégrées (cid:) et pièces jointes extraites dans pieces-jointes/<document>/
@@ -870,7 +871,7 @@ async function convEml(ab, nom, ctx) {
     corps = r.md.trim();
     imagesHtml = r.images;
   } else if (texte !== null) {
-    corps = texte.trim();
+    corps = sansLienDangereux(texte.trim());
   }
 
   const champ = (titre, cle) => entetes[cle] ? [`- **${titre} :** ${echapperMd(decoderEntete(entetes[cle]).trim())}`] : [];
@@ -904,8 +905,18 @@ async function convEpub(ab, nom, ctx) {
 
   const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [];
   for (const chemin of ordre) {
-    const doc = new DOMParser().parseFromString(await zip.file(chemin).async('text'), 'text/html');
+    // XHTML d'abord : en text/html, un <title/>, <script/> ou <style/> auto-fermant n'est pas fermé et avale la suite
+    // du chapitre. Fichier mal formé (&nbsp;, <br> non fermé…) : analyse tolérante en text/html.
+    const brut = await zip.file(chemin).async('text');
+    let doc = new DOMParser().parseFromString(brut, 'application/xhtml+xml');
+    if (doc.querySelector('parsererror') || !doc.body) doc = new DOMParser().parseFromString(brut, 'text/html');
     doc.querySelectorAll('script, style').forEach(e => e.remove());
+    // Titres sous celui du livre (h1 → h2…), dans le DOM : une ligne « # » d'un bloc de code ne doit pas bouger
+    for (const h of doc.querySelectorAll('h1, h2, h3, h4, h5')) {
+      const n = doc.createElement('h' + (Number(h.localName[1]) + 1));
+      n.append(...h.childNodes);
+      h.replaceWith(n);
+    }
     // Image dans un SVG (couverture) → <img>, seule forme que Turndown restitue
     for (const im of doc.querySelectorAll('svg image')) {
       const img = doc.createElement('img');
@@ -931,7 +942,7 @@ async function convEpub(ab, nom, ctx) {
       if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href'))) a.removeAttribute('href');
     }
     neutraliserLiens(doc);
-    const md = td.turndown(doc.body.innerHTML).trim().replace(/^(#{1,5}) /gm, '#$1 ');
+    const md = td.turndown(doc.body.innerHTML).trim();
     if (md) chapitres.push(md);
   }
   const titre = premierXml(racine, 'dc:title');
@@ -1131,10 +1142,11 @@ async function traiterFichiers(fileList, avis = []) {
   // Chaque travailleur pioche le fichier suivant dès qu'il a fini le sien,
   // donc les lignes du journal apparaissent dans l'ordre de dépôt.
   const fichiers = Array.from(fileList);
+  const gen = generation;   // « Vider » pendant le lot : les fichiers restants sont abandonnés
   let prochain = 0;
   const travailleur = async () => {
-    while (prochain < fichiers.length) {
-      await traiterUnFichier(fichiers[prochain++], avis);
+    while (prochain < fichiers.length && gen === generation) {
+      await traiterUnFichier(fichiers[prochain++], avis, gen);
     }
   };
   const nbTravailleurs = Math.min(CONVERSIONS_MAX_PARALLELES, fichiers.length);
@@ -1142,7 +1154,7 @@ async function traiterFichiers(fileList, avis = []) {
   mettreAJourBoutonZip();
 }
 
-async function traiterUnFichier(fichier, avis = []) {
+async function traiterUnFichier(fichier, avis = [], gen = generation) {
   const nom    = fichier.name;
   const ext    = extOf(nom);
   const id     = 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
@@ -1172,6 +1184,8 @@ async function traiterUnFichier(fichier, avis = []) {
   const sortie = reserverSortie(nom);
   try {
     const { md, images } = await convertir(fichier, ext, nom, { dossierImages: sortie.dossierImages });
+    // « Vider » a eu lieu entre-temps : résultat écarté, et son nom (déjà libéré, peut-être repris) n'est pas touché
+    if (gen !== generation) return;
 
     // Détecter alerte scan PDF : document entier, ou pages scannées (note de convPdf)
     const estImage = EXTENSIONS_IMAGE_OCR.has(ext);
@@ -1197,6 +1211,7 @@ async function traiterUnFichier(fichier, avis = []) {
       cliquable: true,
     });
   } catch (err) {
+    if (gen !== generation) return;
     libererSortie(sortie);
     mettreAJourLigne(id, { icone: '❌', statut: 'err', msg: `Erreur : ${err.message}`, cliquable: false });
   }
@@ -1336,6 +1351,7 @@ function initUI(el) {
   btnVider.addEventListener('click', () => {
     journalListe.innerHTML = '';
     resultats = [];
+    generation++;
     nomsSortie.clear();
     dossiersImages.clear();
     journalSection.hidden = true;

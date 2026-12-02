@@ -12,7 +12,7 @@ const extOf    = nom => (nom.match(/\.[^.]+$/) || [''])[0].toLowerCase();
 const baseName = nom => nom.replace(/\.[^.]+$/, '');
 
 function ecapperCellule(s) {
-  return String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, '<br>').replace(/\r/g, '').trim();
+  return sansLienDangereux(String(s ?? '')).replace(/\|/g, '\\|').replace(/\n+/g, '<br>').replace(/\r/g, '').trim();
 }
 
 function construireTableMd(rows) {
@@ -67,6 +67,10 @@ function desescaperXml(s) {
 // un éditeur (Obsidian…) où un clic l'exécuterait. Comme le navigateur, on ignore
 // espaces et caractères de contrôle dans le schéma (« java\tscript: »).
 const lienDangereux = href => /^(javascript|vbscript|data):/i.test(String(href || '').replace(/[\x00-\x20]/g, ''));
+
+// Même règle pour du Markdown déjà écrit (cellule, texte de diapositive ou de courriel, qui peuvent contenir
+// « [x](javascript:…) » tel quel) : le lien ou l'image est remplacé par son texte.
+const sansLienDangereux = md => md.replace(/!?\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)/g, (m, texte, cible) => lienDangereux(cible.trim().replace(/^<|[\s>].*$/s, '')) ? texte : m);
 
 // Extension de fichier d'une image d'après son type MIME (image/jpeg → jpg)
 function extensionImage(type) {
@@ -243,7 +247,7 @@ async function ordreDiapos(zip) {
 // <a:t(\s…)?> et non <a:t…> : ne pas confondre avec <a:tab/>, <a:tbl>, <a:tc>, <a:tr>.
 function texteParagraphePptx(p) {
   const runs = p.replace(/<a:br\b[^>]*\/>/g, '<a:t> </a:t>').match(/<a:t(?:\s[^>]*)?>[\s\S]*?<\/a:t>/g) || [];
-  return desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim();
+  return sansLienDangereux(desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim());
 }
 
 const paragraphesPptx = xml => xml.match(/<a:p[ >][\s\S]*?<\/a:p>/g) || [];
@@ -665,6 +669,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, sansLienDangereux, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();

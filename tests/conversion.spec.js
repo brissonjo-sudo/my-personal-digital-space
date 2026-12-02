@@ -190,3 +190,40 @@ test('Vider réinitialise le journal et les résultats', async ({ page }) => {
   await expect(page.locator('#journal-section')).toBeHidden();
   expect(await page.evaluate(() => resultats.length)).toBe(0);
 });
+
+test('liens javascript: neutralisés dans les cellules CSV, le texte PowerPoint et le courriel en texte brut', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const piege = '[x](javascript:alert(1)) et ![i](data:text/html;AAAA) mais [ok](https://a.fr)';
+    const eml = 'From: a@b.fr\r\nSubject: t\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nCliquez ' + piege + '\r\n';
+    const pptx = await Fab.pptx('p.pptx', [{ formes: [Fab.pptxTitre('T'), Fab.pptxZone([piege]), Fab.pptxTableau([['c'], [piege]])] }]);
+    await traiterFichiers([Fab.texte('t.csv', 'A\n' + piege + '\n'), Fab.texte('m.eml', eml), pptx]);
+    return resultats.map(x => x.md);
+  });
+  expect(r).toHaveLength(3);
+  for (const md of r) {
+    expect(md).not.toMatch(/javascript:|data:text/i);
+    expect(md).toContain('[ok](https://a.fr)');
+    expect(md).toContain('x et i mais');
+  }
+});
+
+test('« Vider » pendant une conversion : le résultat tardif est écarté et ne prend pas le nom d\'un autre', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const reel = convertir;
+    let ouvrir; const porte = new Promise(res => { ouvrir = res; });
+    let bloquer = true;
+    window.convertir = async (...a) => { if (bloquer) await porte; return reel(...a); };
+    const premiere = traiterFichiers([Fab.texte('a.txt', 'ancien')]);
+    await new Promise(res => setTimeout(res, 50));
+    document.getElementById('btn-vider').click();
+    bloquer = false;
+    await traiterFichiers([Fab.texte('a.txt', 'nouveau')]);
+    ouvrir();
+    await premiere;
+    window.convertir = reel;
+    return { liste: resultats.map(x => [x.nomMd, /nouveau/.test(x.md) ? 'nouveau' : 'ancien']), noms: [...nomsSortie], dossiers: [...dossiersImages] };
+  });
+  expect(r.liste).toEqual([['a.md', 'nouveau']]);
+  expect(r.noms).toEqual(['a']);
+  expect(r.dossiers).toEqual(['a']);
+});

@@ -2,7 +2,7 @@
 // vérifié par son empreinte), rendu en DOM par createElement pour l'aperçu mis en forme et l'impression (PDF).
 // Aucun innerHTML : le HTML présent dans le Markdown est affiché comme du texte, jamais interprété.
 // Liens : http, https et mailto seulement (javascript:, data:… restent du texte), comme neutraliserLiens.
-// Publie MPDS.markdown.{ URL_LIB, jetons(md), texte(jeton), lienSur(href), image(href, images),
+// Publie MPDS.markdown.{ URL_LIB, jetons(md), texte(jeton), estSaut(jeton), lienSur(href), image(href, images),
 //   dom(md, images), preparerImpression(md, images, titre), imprimer(md, images, titre) }.
 (() => {
   'use strict';
@@ -36,8 +36,11 @@
   }
   async function jetons(md) {
     await MPDS.chargerScript(URL_LIB);
-    return notes(cases(window.marked.lexer(sansEntete(md), { gfm: true })));
+    // breaks : un retour simple (adresse, signature, OCR) reste un saut de ligne dans l'aperçu, le PDF et le Word
+    return notes(cases(window.marked.lexer(sansEntete(md), { gfm: true, breaks: true })));
   }
+  // <br> seul (saut de ligne d'une cellule de tableau, écrit ainsi par Convertir) : seul HTML rendu autrement qu'en texte
+  const estSaut = j => j.type === 'html' && /^\s*<br\s*\/?>\s*$/i.test(j.text);
 
   // Entités nommées (&amp; &eacute;…) : marked ne décode que les numériques. Le parseur ne reçoit que l'entité.
   const entites = new Map();
@@ -65,7 +68,7 @@
       try { return { type: d[1].toLowerCase(), data: Uint8Array.from(atob(d[2].replace(/\s/g, '')), c => c.charCodeAt(0)).buffer }; } catch { return null; }
     }
     let chemin = href || '';
-    try { chemin = decodeURI(chemin); } catch { /* chemin laissé tel quel */ }
+    try { chemin = decodeURIComponent(chemin); } catch { /* chemin laissé tel quel */ }
     chemin = chemin.replace(/^\.\//, '');
     return images.find(i => i.chemin === chemin) || null;
   }
@@ -85,6 +88,7 @@
         case 'del': f.append(el('del', {}, enLigne(j.tokens, ctx))); break;
         case 'codespan': f.append(el('code', { textContent: j.text })); break;
         case 'br': f.append(el('br')); break;
+        case 'html': f.append(estSaut(j) ? el('br') : texte(j)); break;
         case 'link': {
           const href = lienSur(j.href), contenu = enLigne(j.tokens, ctx);
           f.append(href ? el('a', { href, rel: 'noopener noreferrer', target: '_blank' }, contenu) : contenu);
@@ -172,5 +176,5 @@
     window.print();
   }
 
-  MPDS.markdown = { URL_LIB, jetons, texte, lienSur, image, dom, preparerImpression, imprimer };
+  MPDS.markdown = { URL_LIB, jetons, texte, estSaut, lienSur, image, dom, preparerImpression, imprimer };
 })();
