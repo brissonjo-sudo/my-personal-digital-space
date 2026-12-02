@@ -973,3 +973,66 @@ for (const [cas, agir] of [
     if (cas !== 'Fermer') await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
   });
 }
+
+// Chronologie : arrivées déposées avant le remplacement (abandonnées s'il aboutit), après lui (ajoutées au nouveau document)
+const octetsPdf = (page, t) => page.evaluate(async t => [...new Uint8Array(await Fab.pdf('x', [[{ t, x: 72, y: 700, taille: 48 }]]).arrayBuffer())], t);
+const choisir = async (page, nom) => page.locator('#pdf-fichier').setInputFiles({ name: nom, mimeType: 'application/pdf', buffer: Buffer.from(await octetsPdf(page, nom)) });
+
+test('dépôt hors mode fusion : il remplace le document et abandonne les arrivées en attente', async ({ page }) => {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+  await modeFusion(page).click();                                           // mode coupé
+  await deposer(page, [['neuf.pdf', 1]]);
+  await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  await page.evaluate(() => __lacher());
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+});
+
+test('« Ouvrir un PDF » (visionneuse vide, mode fusion) : un PDF glissé pendant le chargement s\'y ajoute', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await choisir(page, 'lent.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('#pdf-nom')).toHaveText('lent.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+});
+
+test('« Ouvrir un PDF » accepté sur un document ouvert : un PDF glissé pendant le chargement s\'ajoute au nouveau', async ({ page }) => {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await choisir(page, 'lent.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('#pdf-nom')).toHaveText('lent.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await expect(page.locator('#pdf-etat')).toContainText('1 page ajoutée depuis « c.pdf »');
+});
+
+test('« Ouvrir un PDF » choisi après deux dépôts en attente : le fichier choisi s\'ouvre, les dépôts d\'avant sont abandonnés', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await page.evaluate(() => {   // le fichier choisi ne se lit qu'après « lent.pdf » : b.pdf passe avant lui s'il n'attend pas
+    const lireOctets = File.prototype.arrayBuffer, feu = new Promise(r => { window.__lacher2 = r; });
+    File.prototype.arrayBuffer = function () { return this.name === 'xchoisi.pdf' ? feu.then(() => lireOctets.call(this)) : lireOctets.call(this); };
+  });
+  await choisir(page, 'xchoisi.pdf');
+  await page.evaluate(() => __lacher());
+  await page.waitForTimeout(500);
+  await page.evaluate(() => __lacher2());
+  await expect(page.locator('#pdf-nom')).toHaveText('xchoisi.pdf');
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect(page.locator('#pdf-nom')).toHaveText('xchoisi.pdf');
+});
