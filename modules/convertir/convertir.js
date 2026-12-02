@@ -114,6 +114,9 @@ function creerTurndown() {
   // converti des lignes et cellules est ignoré, d'où une sortie vide pour elles.
   // Titre sur plusieurs lignes (<br>, fréquent dans les EPUB et titres Word) : un
   // titre Markdown tient sur une ligne, sinon la suite devient un simple paragraphe
+  // « < » échappé aussi dans le texte : <javascript:…> serait un lien automatique, <a href=…> du HTML brut
+  const echapperTd = td.escape.bind(td);
+  td.escape = s => echapperTd(s).replace(/</g, '\\<');
   td.addRule('titre', {
     filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     replacement: (contenu, n) => {
@@ -903,7 +906,7 @@ async function convEpub(ab, nom, ctx) {
   const ordre = tous('itemref').map(r => manifeste.get(r.attrs.idref)).filter(c => c && zip.file(c));
   if (!ordre.length) throw new Error('Aucun chapitre trouvé dans ce fichier EPUB.');
 
-  const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [];
+  const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [], avis = [];
   for (const chemin of ordre) {
     // XHTML d'abord : en text/html, un <title/>, <script/> ou <style/> auto-fermant n'est pas fermé et avale la suite
     // du chapitre. Fichier mal formé (BOM, &nbsp; sans DTD, pas d'espace de noms…) : analyse tolérante en text/html,
@@ -911,7 +914,11 @@ async function convEpub(ab, nom, ctx) {
     const brut = (await zip.file(chemin).async('text')).replace(/^\uFEFF/, '');
     let doc = new DOMParser().parseFromString(brut, 'application/xhtml+xml');
     if (doc.querySelector('parsererror') || !doc.body) {
-      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/>/gi, '<$1$2></$1>'), 'text/html');
+      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b((?:[^<>=]|=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["']))*?)\/>/gi, '<$1$2></$1>'), 'text/html');
+      // Du balisage dans un title/script/style : un élément mal refermé a avalé du texte du chapitre
+      if ([...doc.querySelectorAll('title, script, style')].some(e => /<\/?[a-z][^>]*>/i.test(e.textContent))) {
+        avis.push(`⚠️ Chapitre « ${chemin} » : une partie du texte a peut-être été perdue (balisage invalide).`);
+      }
     }
     doc.querySelectorAll('script, style').forEach(e => e.remove());
     // Titres sous celui du livre (h1 → h2…), dans le DOM : une ligne « # » d'un bloc de code ne doit pas bouger
@@ -949,7 +956,7 @@ async function convEpub(ab, nom, ctx) {
     if (md) chapitres.push(md);
   }
   const titre = premierXml(racine, 'dc:title');
-  return { md: [`# ${echapperMd((titre && texteXml(titre).trim()) || baseName(nom))}`, ...chapitres].join('\n\n') + '\n', images };
+  return { md: [`# ${echapperMd((titre && texteXml(titre).trim()) || baseName(nom))}`, ...chapitres].join('\n\n') + '\n', images, avis };
 }
 
 // =====================================================================
@@ -1186,7 +1193,7 @@ async function traiterUnFichier(fichier, avis = [], gen = generation) {
   // suffixes _2, _3… même si les conversions parallèles finissent dans le désordre.
   const sortie = reserverSortie(nom);
   try {
-    const { md, images } = await convertir(fichier, ext, nom, { dossierImages: sortie.dossierImages });
+    const { md, images, avis: avisConv = [] } = await convertir(fichier, ext, nom, { dossierImages: sortie.dossierImages });
     // « Vider » a eu lieu entre-temps : résultat écarté, et son nom (déjà libéré, peut-être repris) n'est pas touché
     if (gen !== generation) return;
 
@@ -1202,13 +1209,13 @@ async function traiterUnFichier(fichier, avis = [], gen = generation) {
 
     const avecImages = images.length ? ` (+ ${images.length} ${motFichiers(images)}${images.length > 1 ? 's' : ''})` : '';
     mettreAJourLigne(id, {
-      icone:    estScan || vide ? '⚠️' : '✅',
-      statut:   estScan || vide ? 'warn' : 'ok',
+      icone:    estScan || vide || avisConv.length ? '⚠️' : '✅',
+      statut:   estScan || vide || avisConv.length ? 'warn' : 'ok',
       msg:     (estImage ? 'Image : lancez l\'OCR pour reconnaître son texte.'
               : vide ? 'PDF sans texte ni image : rien à convertir.'
               : toutScanne ? 'PDF scanné : aucun texte extractible. Lancez l\'OCR pour reconnaître le texte.'
               : mixte ? `Texte extrait. ${mixte[1]} ${mixte[1].startsWith('Pages') ? 'scannées : lancez l\'OCR pour les reconnaître.' : 'scannée : lancez l\'OCR pour la reconnaître.'}`
-              : `Converti → ${sortie.nomMd}${avecImages}`) + avis.map(a => ' ' + a).join(''),
+              : `Converti → ${sortie.nomMd}${avecImages}`) + [...avis, ...avisConv].map(a => ' ' + a).join(''),
       resultat,
       proposerOcr: estScan,
       cliquable: true,

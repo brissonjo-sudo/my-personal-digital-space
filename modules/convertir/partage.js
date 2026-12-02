@@ -83,7 +83,7 @@ function extensionImage(type) {
 // Les convertisseurs renvoient soit du texte, soit { md, images } quand le document
 // contient des images (images : [{ chemin, type, data: ArrayBuffer }], chemin relatif
 // au fichier .md). Cette fonction ramène les deux cas à la seconde forme.
-const normaliserResultat = r => typeof r === 'string' ? { md: r, images: [] } : { md: r.md, images: r.images || [] };
+const normaliserResultat = r => typeof r === 'string' ? { md: r, images: [] } : { md: r.md, images: r.images || [], avis: r.avis || [] };
 
 // Conventions d'affichage des nombres et dates : comme Excel suit la langue du
 // système, on suit celle du navigateur (1 234,50 € et 15/03/2026 en français).
@@ -408,9 +408,9 @@ function tousXml(n, nom, acc = []) {
 
 // Caractères qui seraient pris pour de la mise en forme Markdown : mêmes règles
 // que Turndown (utilisé pour Word et HTML), pour un rendu homogène.
-// « < » seulement devant un schéma d'URI (lien automatique <javascript:…>) : « Nom <a@b.fr> » reste lisible.
-const ECHAPPEMENTS_MD =[[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
-  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/<(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:)/g, '\\<'],[/^>/g, '\\>'],
+// « < » toujours (lien automatique <javascript:…>, HTML brut, schéma coupé entre deux nœuds) : « Nom \<a@b.fr> » s'affiche sans lien mailto.
+const ECHAPPEMENTS_MD = [[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
+  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/</g, '\\<'], [/^>/g, '\\>'],
   [/_/g, '\\_'], [/^(\d+)\. /g, '$1\\. ']];
 const echapperMd = s => ECHAPPEMENTS_MD.reduce((t, [re, r]) => t.replace(re, r), s);
 

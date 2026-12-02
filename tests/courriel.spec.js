@@ -43,7 +43,7 @@ test('texte et HTML en alternative : en-têtes décodés, version HTML retenue',
   expect(r.journal[0].statut).toBe('ok');
   expect(r.resultats[0].md).toBe(
     '# Arrêté n°42 — stationnement\n\n' +
-    '- **De :** Mairie de Saint-Ouen <contact@mairie.fr>\n' +
+    '- **De :** Mairie de Saint-Ouen \\<contact@mairie.fr>\n' +
     '- **À :** agent@mairie.fr\n' +
     '- **Cc :** dpm@mairie.fr\n' +
     '- **Date :** Sat, 25 Oct 2026 14:03:00 +0200\n\n' +

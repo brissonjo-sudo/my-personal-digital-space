@@ -116,36 +116,64 @@ test('chapitre qui ne s\'analyse pas en XML (BOM, &nbsp; sans DTD, DOCTYPE html,
   for (const md of mds) expect(md).not.toContain('<');
 });
 
-// Le repli en text/html réécrit <title/>, <script/>, <style/> : un « > » dans la valeur d'un attribut ne doit pas arrêter la réécriture
-test('repli HTML : élément auto-fermant dont un attribut contient « > », entité non déclarée dans le chapitre : texte suivant conservé', async ({ page }) => {
-  const mds = await page.evaluate(async () => {
-    const cas = ['<script data-x="a>b"/>', '<style title=\'a>b\'/>', '<title data-x="a>b" data-y=\'c>d\'/>'];
+// Le repli en text/html réécrit <title/>, <script/>, <style/> : un « > » dans la valeur d'un attribut ne doit pas arrêter la réécriture,
+// et un guillemet qui ne suit pas « = » n'ouvre pas de valeur
+const NS = ' xmlns="http://www.w3.org/1999/xhtml"';
+async function convertirChapitres(page, chapitres) {
+  return page.evaluate(async ({ chapitres, NS }) => {
     const out = [];
-    for (const [i, tete] of cas.entries()) {
+    for (const [i, c] of chapitres.entries()) {
       const zip = new JSZip();
       zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
       zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
-      zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head>' +
-        '<body><h1>Chapitre</h1><p>Avant&nbsp;ici.</p>' + tete + '<p>Texte conservé.</p></body></html>');
-      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], `attr${i}.epub`)]);
-      const r = resultats.find(y => y.nom === `attr${i}.epub`);
-      out.push(r ? r.md : document.querySelector('.journal-item:last-child .journal-msg').textContent);
+      zip.file('a.xhtml', c);
+      resultats = [];
+      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], `ch${i}.epub`)]);
+      out.push({ md: resultats[0] && resultats[0].md, msg: document.querySelector('.journal-item:last-child .journal-msg').textContent });
     }
     return out;
-  });
-  for (const md of mds) expect(md).toContain('Texte conservé.');
+  }, { chapitres, NS });
+}
+const chapitre = (milieu, fin = '') => `<?xml version="1.0"?><html${NS}><head><title>t</title></head><body><h1>Chapitre</h1><p>Avant&nbsp;ici.</p>${milieu}<p>Texte conservé.</p>${fin}</body></html>`;
+
+test('repli HTML : élément auto-fermant avec « > », « < » ou guillemet isolé dans un attribut, entité non déclarée : texte suivant conservé', async ({ page }) => {
+  const r = await convertirChapitres(page, [
+    chapitre('<script data-x="a>b"/>'), chapitre('<style title=\'a>b\'/>'), chapitre('<title data-x="a>b" data-y=\'c>d\'/>'),
+    chapitre('<script data-x="a<b"/>'), chapitre('<script data-x = "a>b" data-y=\'c\'/>'),
+    chapitre('<script data-x=l\'a/>', '<p>C\'est<br/>fin</p>'),
+  ]);
+  for (const x of r) { expect(x.md).toContain('Texte conservé.'); expect(x.msg).not.toContain('perdue'); }
+  expect(r[5].md).toMatch(/C'est\s+fin/);
 });
 
-test('repli HTML : entrée hostile de 50 000 caractères convertie en moins d\'une seconde', async ({ page }) => {
+test('repli HTML : entrées hostiles de 200 000 caractères et plus, converties en moins d\'une seconde', async ({ page }) => {
   const ms = await page.evaluate(async () => {
     const zip = new JSZip();
     zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
     zip.file('c.opf', '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>');
-    zip.file('a.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>x&nbsp;</p>' +
-      '<script "'.repeat(5500) + '</body></html>');
-    const t0 = performance.now();
-    await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], 'hostile.epub')]);
-    return performance.now() - t0;
+    const NS = ' xmlns="http://www.w3.org/1999/xhtml"';
+    const hostiles = ['<script "'.repeat(25000), '<script a="x"'.repeat(16000), '<script a=\'\' '.repeat(15000), '<script a="'.repeat(20000), '<script '.repeat(30000)];
+    const out = [];
+    for (const h of hostiles) {
+      zip.file('a.xhtml', '<?xml version="1.0"?><html' + NS + '><head><title>t</title></head><body><p>x&nbsp;</p>' + h + '</body></html>');
+      const t0 = performance.now();
+      await traiterFichiers([new File([await zip.generateAsync({ type: 'blob' })], 'hostile.epub')]);
+      out.push(Math.round(performance.now() - t0));
+    }
+    return out;
   });
-  expect(ms).toBeLessThan(1000);
+  for (const m of ms) expect(m).toBeLessThan(1000);
+});
+
+// Avis dans le journal quand le repli HTML a laissé un élément avaler du texte du chapitre
+test('repli HTML : élément non refermé qui avale du texte → avis dans le journal ; chapitre sain → aucun avis', async ({ page }) => {
+  const r = await convertirChapitres(page, [
+    chapitre('<script src="x.js" / >'),                 // « / > » n'est pas une fermeture : le script avale la suite
+    chapitre('<script>if (a<b && c>d) f();</script>'),  // faux positif toléré : un script qui contient « < »
+    chapitre('<script>f();</script>'), chapitre('<title/>'),
+  ]);
+  expect(r[0].msg).toContain('une partie du texte a peut-être été perdue');
+  expect(r[0].msg).toContain('a.xhtml');
+  expect(r[1].msg).toContain('peut-être été perdue');
+  for (const x of [r[2], r[3]]) { expect(x.msg).not.toContain('perdue'); expect(x.md).toContain('Texte conservé.'); }
 });
