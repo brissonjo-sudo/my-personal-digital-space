@@ -125,18 +125,27 @@ self.addEventListener('activate', event => {
     // Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
     // on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
     // shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
-    const courant = await caches.open(VERSION);
-    for (const n of noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
-      const ancien = await caches.open(n);
-      for (const req of await ancien.keys()) {
-        if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
-          const rep = await ancien.match(req);
-          if (rep) await courant.put(req, rep);
-        }
+    // Une copie qui échoue (quota…) ne doit ni bloquer l'activation ni coûter l'ancien cache : il reste jusqu'à une activation réussie.
+    try {
+      const courant = await caches.open(VERSION);
+      for (const n of noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION)) {
+        let complet = true;
+        try {
+          const ancien = await caches.open(n);
+          for (const req of await ancien.keys()) {
+            try {
+              if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
+                const rep = await ancien.match(req);
+                if (rep) await courant.put(req, rep);
+              }
+            } catch { complet = false; }
+          }
+        } catch { complet = false; }
+        if (complet) await caches.delete(n);
       }
-      await caches.delete(n);
+    } catch { /* repli : on active quand même */ } finally {
+      await self.clients.claim();
     }
-    await self.clients.claim();
   })());
 });
 
@@ -158,9 +167,13 @@ self.addEventListener('fetch', event => {
         // ou une autre page visitée remplacerait sinon l'application hors-ligne.
         const chemin = new URL(req.url).pathname, racine = new URL('./', self.registration.scope).pathname;
         if (reseau.ok && (chemin === racine || chemin === racine + 'index.html')) {
-          const cache = await caches.open(VERSION);
-          await cache.put('./index.html', reseau.clone());   // avant remplir : sinon il la reprendrait du cache HTTP, peut-être périmée
-          event.waitUntil(remplir(cache).catch(() => {}));
+          // Entretien du cache en arrière-plan : un stockage qui refuse d'écrire ne doit pas priver de la page reçue.
+          const copie = reseau.clone();   // le corps ne se lit qu'une fois
+          event.waitUntil((async () => {
+            const cache = await caches.open(VERSION);
+            await cache.put('./index.html', copie);   // avant remplir : sinon il la reprendrait du cache HTTP, peut-être périmée
+            await remplir(cache);
+          })().catch(() => {}));
         }
         return reseau;
       } catch {
@@ -177,7 +190,7 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const reseau = await frais(req);
-        if (reseau.ok) (await caches.open(VERSION)).put(req, reseau.clone());
+        if (reseau.ok) { const copie = reseau.clone(); event.waitUntil(caches.open(VERSION).then(c => c.put(req, copie)).catch(() => {})); }
         return reseau;
       } catch {
         return (await (await caches.open(VERSION)).match(req)) || Response.error();
@@ -199,7 +212,7 @@ self.addEventListener('fetch', event => {
     // (cache purgé par l'ancien outil, même origine) : sans cela, plus rien hors-ligne avant la prochaine VERSION.
     // Précache : réponse ok seulement (une erreur ou une réponse opaque en cache casserait un <script crossorigin>).
     if (OCR_PREFIXES.some(p => req.url.startsWith(p)) ? (reponse.ok || reponse.type === 'opaque') : PRECACHES.has(req.url) && reponse.ok) {
-      await cache.put(req, reponse.clone());
+      event.waitUntil(cache.put(req, reponse.clone()).catch(() => {}));   // échec d'écriture (quota) : la réponse est servie quand même
     }
     return reponse;
   })());

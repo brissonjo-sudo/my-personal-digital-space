@@ -13,7 +13,7 @@ test.use({ serviceWorkers: 'allow' });
 test('hors-ligne après la première visite', async ({ page, context }) => {
   await ouvrirApp(page);
   await page.evaluate(() => navigator.serviceWorker.ready);
-  await page.waitForFunction(async c => (await (await caches.open(c)).keys()).length >= 11, CACHE);
+  await expect.poll(() => page.evaluate(async c => (await (await caches.open(c)).keys()).length >= 11, CACHE)).toBe(true);
 
   const cache = await page.evaluate(async c => (await (await caches.open(c)).keys()).map(r => r.url), CACHE);
   for (const attendu of ['/app/index.html', '/app/manifest.webmanifest', '/app/icone.svg',
@@ -140,6 +140,57 @@ test('la page d\'un sous-dossier ne remplace pas index.html en cache', async ({ 
   expect(index).toContain('mpds-contenu');
 });
 
+// Stockage qui refuse d'écrire (quota) : la réponse du réseau doit être servie quand même, l'entretien du cache est secondaire
+const QUOTA = "Cache.prototype.put = () => Promise.reject(new DOMException('quota', 'QuotaExceededError')); Cache.prototype.addAll = Cache.prototype.put;";
+
+test('écriture impossible dans le cache : la page en ligne s\'affiche quand même', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  await sw.evaluate(async ([c, quota]) => { await caches.delete(c); (0, eval)(quota); }, [CACHE, QUOTA]);   // cache vide : aucun repli possible
+  const reponse = await page.goto('index.html');
+  expect(reponse.status()).toBe(200);
+  await expect(page.locator('#zone-depot')).toBeVisible();
+});
+
+test('écriture impossible dans le cache : une bibliothèque « cache d\'abord » absente se charge quand même', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await expect.poll(() => page.evaluate(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('pdf.min.js')), CACHE)).toBe(true);
+  const [sw] = context.serviceWorkers();
+  const lib = await sw.evaluate(async ([c, quota]) => {
+    const cache = await caches.open(c), req = (await cache.keys()).find(r => r.url.endsWith('pdf.min.js'));
+    await cache.delete(req); (0, eval)(quota);
+    return req.url;
+  }, [CACHE, QUOTA]);
+  expect(await page.evaluate(async u => (await fetch(u)).status, lib)).toBe(200);
+});
+
+test('une copie impossible à l\'activation ne la bloque pas et garde l\'ancien cache', async ({ page, context }) => {
+  await ouvrirApp(page);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const [sw] = context.serviceWorkers();
+  const r = await sw.evaluate(async ([c]) => {
+    const ocr = OCR_PREFIXES[0] + 'ancien/worker.min.js';
+    const vieux = await caches.open('mpds-v0'); await vieux.put(ocr, new Response('ocr'));
+    // rejoue l'activation en capturant sa promesse (waitUntil) et en notant l'appel à clients.claim()
+    const attente = ExtendableEvent.prototype.waitUntil, claim = Clients.prototype.claim, put = Cache.prototype.put;
+    let promesse, claimed = false;
+    ExtendableEvent.prototype.waitUntil = function (p) { promesse = p; return attente.call(this, p); };
+    Clients.prototype.claim = function () { claimed = true; return claim.call(this); };
+    const activer = async () => { claimed = false; self.dispatchEvent(new ExtendableEvent('activate')); let erreur = null; await promesse.catch(e => { erreur = String(e); }); return erreur; };
+    Cache.prototype.put = () => Promise.reject(new DOMException('quota', 'QuotaExceededError'));
+    const echec = { erreur: await activer(), claimed, garde: (await caches.keys()).includes('mpds-v0') };
+    Cache.prototype.put = put;   // stockage rétabli : l'activation suivante réussit
+    const reprise = { erreur: await activer(), claimed, garde: (await caches.keys()).includes('mpds-v0'), copie: !!(await (await caches.open(c)).match(ocr)) };
+    ExtendableEvent.prototype.waitUntil = attente; Clients.prototype.claim = claim;
+    return { echec, reprise };
+  }, [CACHE]);
+  expect(r.echec).toEqual({ erreur: null, claimed: true, garde: true });
+  expect(r.reprise).toEqual({ erreur: null, claimed: true, garde: false, copie: true });
+  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+});
+
 test('OCR disponible hors-ligne après un premier usage', async ({ page, context }) => {
   test.setTimeout(240_000);
   await ouvrirApp(page);
@@ -185,7 +236,7 @@ test('écriture de PDF disponible hors-ligne après un premier export', async ({
 test('écriture de PDF hors-ligne dès la première visite (pdf-lib précachée)', async ({ page, context }) => {
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
-  await page.waitForFunction(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('pdf-lib.min.js')), CACHE);
+  await expect.poll(() => page.evaluate(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('pdf-lib.min.js')), CACHE)).toBe(true);
   await context.setOffline(true);
   await page.reload();
   await page.waitForFunction(() => window.pdfjsLib && typeof MPDS !== 'undefined');
@@ -198,7 +249,7 @@ test('écriture de PDF hors-ligne dès la première visite (pdf-lib précachée)
 test('Markdown vers Word hors-ligne dès la première visite (marked précachée)', async ({ page, context }) => {
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
-  await page.waitForFunction(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('marked.umd.js')), CACHE);
+  await expect.poll(() => page.evaluate(async c => (await (await caches.open(c)).keys()).some(r => r.url.endsWith('marked.umd.js')), CACHE)).toBe(true);
   await context.setOffline(true);
   await page.reload();
   await ouvrirApp(page);
