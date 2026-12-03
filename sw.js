@@ -37,6 +37,7 @@ const PRECACHE = [
   './modules/convertir/vers-word.js',
   './modules/pdf/pdf.css',
   './modules/pdf/pages.js',
+  './modules/pdf/ressources.js',
   './modules/pdf/export.js',
   './modules/pdf/coordonnees.js',
   './modules/pdf/texte.js',
