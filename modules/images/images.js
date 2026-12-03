@@ -4,6 +4,9 @@
 (() => {
   'use strict';
   const ID = 'images', MAX_IMAGES = 100;
+  // Liste blanche : seul un raster connu a une vignette en blob. Un SVG (ou tout autre type) aurait l'origine de l'appli
+  // et exécuterait son script ouvert dans un onglet : pas de vignette (le module ne traite de toute façon que des rasters).
+  const RASTER = /^image\/(png|jpeg|gif|webp|bmp|avif|heic|heif)$/;
   const T = () => MPDS.imgTraitement, i = (nom, t) => MPDS.icones.svg(nom, t);
   const nombre = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
   const poids = n => n < 1024 ? n + ' o' : n < 1048576 ? nombre.format(n / 1024) + ' Ko' : nombre.format(n / 1048576) + ' Mo';
@@ -87,7 +90,8 @@
 
   function dessiner(e) {
     const f = e.fichier, r = e.resultat;
-    const vignette = el('img', { className: 'img-vignette', src: e.url, alt: '', decoding: 'async', loading: 'lazy' });
+    const vignette = el('img', { className: 'img-vignette', alt: '', decoding: 'async', loading: 'lazy' });
+    if (e.url) vignette.src = e.url;
     vignette.addEventListener('load', () => {
       if (e.dims) return;
       e.dims = vignette.naturalWidth + ' × ' + vignette.naturalHeight + ' px';
@@ -98,6 +102,7 @@
       if (/\.hei[cf]$/i.test(f.name) && !e.dims) meta.textContent = poids(f.size) + ' · HEIC : aperçu indisponible, lu au traitement';
     }, { once: true });
     const meta = el('span', { className: 'img-meta', textContent: poids(f.size) + (e.dims ? ' · ' + e.dims : '') });
+    if (!e.url) vignette.dispatchEvent(new Event('error'));   // pas de blob : même repli qu'une image illisible
     const infos = el('div', { className: 'img-infos' }, el('span', { className: 'img-nom', textContent: f.name }), meta);
     const actions = el('div', { className: 'img-item-actions' });
     if (r && r.erreur) infos.append(el('span', { className: 'img-erreur', textContent: r.erreur }));
@@ -116,12 +121,21 @@
     e.li.replaceChildren(vignette, infos, actions);
   }
 
+  // Type MIME vide ou non raster : la vignette suit le format lu dans les octets, Blob recréé au type canonique (jamais le type d'origine)
+  async function vignetteParOctets(e) {
+    const f = MPDS.imgMeta.format(new Uint8Array(await e.fichier.slice(0, 32).arrayBuffer()));
+    if (!f || !elements.includes(e)) return;
+    e.url = URL.createObjectURL(new Blob([e.fichier], { type: 'image/' + f }));
+    dessiner(e);
+  }
+
   function ajouter(fichiers) {
     const liste = [...fichiers], place = MAX_IMAGES - elements.length;
     if (!liste.length || occupe) return;
     for (const f of liste.slice(0, Math.max(0, place))) {
-      const e = { fichier: f, url: URL.createObjectURL(f), li: el('li', { className: 'img-item' }), dims: '', resultat: null };
+      const e = { fichier: f, url: RASTER.test(f.type) ? URL.createObjectURL(f) : '', li: el('li', { className: 'img-item' }), dims: '', resultat: null };
       elements.push(e); dessiner(e); q.liste.append(e.li);
+      if (!e.url) vignetteParOctets(e).catch(() => {});   // lecture refusée : pas de vignette
     }
     message(liste.length > place ? 'Au plus ' + MAX_IMAGES + ' images à la fois : ' + (liste.length - Math.max(0, place)) + ' non ajoutée(s).' : '');
     majEtat();
