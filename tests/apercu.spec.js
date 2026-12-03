@@ -75,3 +75,56 @@ test('petit fichier : aperçu complet, sans note', async ({ page }) => {
   await expect(page.locator('#apercu-note')).toBeHidden();
   await expect(page.locator('#apercu-contenu')).toContainText('| v9 | donnée 9 | 9 |');
 });
+
+// Liste blanche : seul un raster connu a une URL blob: ; tout autre type passe en data: (origine opaque).
+const SVG_PIEGE = nom => '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>caches.open("' + nom + '")</script></svg>';
+
+// Rend `md` avec le tableau `images` dans le DOM, renvoie l'URL et la largeur naturelle de la première image.
+async function rendreImage(page, md, images) {
+  return page.evaluate(async ([md, images]) => {
+    const imgs = images.map(i => ({ chemin: i.chemin, type: i.type, data: new TextEncoder().encode(i.texte).buffer }));
+    const { fragment } = await MPDS.markdown.dom(md, imgs);
+    const d = document.createElement('div'); d.append(fragment); document.body.append(d);
+    const img = d.querySelector('img');
+    await img.decode().catch(() => {});
+    return { src: img.src, largeur: img.naturalWidth };
+  }, [md, images]);
+}
+async function ouvrirEtVerifier(page, context, src, nom) {
+  const p2 = await context.newPage();
+  await p2.goto(src).catch(() => {});   // navigation vers data: bloquée : tant mieux
+  await p2.waitForTimeout(800);
+  expect(await page.evaluate(n => caches.has(n), nom)).toBe(false);
+}
+
+const CAS_NON_RASTER = [
+  ['data: dans le Markdown', 'p1', nom => ({ md: '![x](data:image/svg+xml;base64,BASE64)', images: [], b64: SVG_PIEGE(nom), svg: true })],
+  ['tableau images, image/svg+xml', 'p2', nom => ({ md: '![x](i.svg)', images: [{ chemin: 'i.svg', type: 'image/svg+xml', texte: SVG_PIEGE(nom) }] })],
+  ['tableau images, type avec paramètre', 'p3', nom => ({ md: '![x](i.svg)', images: [{ chemin: 'i.svg', type: 'image/svg+xml;charset=utf-8', texte: SVG_PIEGE(nom) }] })],
+  ['tableau images, type en majuscules', 'p4', nom => ({ md: '![x](i.svg)', images: [{ chemin: 'i.svg', type: 'IMAGE/SVG+XML', texte: SVG_PIEGE(nom) }] })],
+  ['tableau images, text/html', 'p5', nom => ({ md: '![x](i.html)', images: [{ chemin: 'i.html', type: 'text/html', texte: '<p>x</p><script>caches.open("' + nom + '")</script>' }] })],
+];
+for (const [titre, nom, fabrique] of CAS_NON_RASTER) {
+  test('image non raster (' + titre + ') : URL data:, aucune exécution dans l\'origine de MPDS', async ({ page, context }) => {
+    const c = fabrique('mpds-pirate-' + nom);
+    const md = c.svg ? c.md.replace('BASE64', Buffer.from(c.b64).toString('base64')) : c.md;
+    const r = await rendreImage(page, md, c.images);
+    expect(r.src.startsWith('blob:')).toBe(false);
+    expect(r.src.startsWith('data:')).toBe(true);
+    if (c.svg || /svg/i.test(c.images[0].type)) expect(r.largeur).toBeGreaterThan(0);   // le SVG s'affiche toujours
+    await ouvrirEtVerifier(page, context, r.src, 'mpds-pirate-' + nom);
+  });
+}
+
+test('image raster (PNG) : garde son URL blob: et s\'affiche', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const png = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    const { fragment } = await MPDS.markdown.dom('![x](i.png)', [{ chemin: 'i.png', type: 'image/png', data: await png.arrayBuffer() }]);
+    const d = document.createElement('div'); d.append(fragment); document.body.append(d);
+    const img = d.querySelector('img'); await img.decode();
+    return { src: img.src, largeur: img.naturalWidth };
+  });
+  expect(r.src.startsWith('blob:')).toBe(true);
+  expect(r.largeur).toBe(4);
+});
