@@ -44,8 +44,8 @@
     { id: 'email', un: 'e-mail', plusieurs: 'e-mails', valider: email,
       re: /(?<![a-z0-9._%+-])[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62}){0,8}\.[a-z]{2,24}(?![a-z0-9-])/gi },
     { id: 'telephone', un: 'téléphone', plusieurs: 'téléphones',
-      // même séparateur partout : « 01.02.2024 01 » n'est pas un numéro
-      re: /(?<![\d+])(?:(?:\+|00) ?33 ?(?:\(0\) ?)?|0)[1-9]([ .-]?)\d{2}(?:\1\d{2}){3}(?!\d)/g },
+      // même séparateur entre les groupes : « 01.02.2024 01 » n'est pas un numéro ; indicatif « (+33) », « +33. », « +33- » admis
+      re: /(?<![\d+])(?:\(?(?:\+|00) ?33\)?[ .-]?(?:\(0\) ?)?|0)[1-9]([ .-]?)\d{2}(?:\1\d{2}){3}(?!\d)/g },
     { id: 'nir', un: 'NIR', plusieurs: 'NIR', valider: nir,
       re: /(?<![a-z0-9])[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[ab]) ?\d{3} ?\d{3} ?\d{2}(?![a-z0-9])/gi },
     { id: 'iban', un: 'IBAN', plusieurs: 'IBAN', valider: iban,
