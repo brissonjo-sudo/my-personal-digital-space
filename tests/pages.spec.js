@@ -890,10 +890,16 @@ test('fichier dont toutes les pages sont supprimées (annoté) : ses octets sont
   });
   await ouvrirDoc(page, 'a.pdf', 1);
   await modeFusion(page).click();
+  // chaque rendu pose un nouveau canvas : on marque celui posé quand la page 2 est affichée (un rendu périmé n'est jamais posé)
+  await page.evaluate(() => (document.getElementById('pdf-canvas').dataset.num = 'avant', new MutationObserver(() => {
+    const cv = document.getElementById('pdf-canvas');
+    if (cv && !cv.dataset.num) cv.dataset.num = document.getElementById('pdf-num').value;
+  }).observe(document.body, { childList: true, subtree: true })));
   await deposer(page, [['b.pdf', 1]]);
   await expect(page.locator('.pdf-mini')).toHaveCount(2);
   await expect(page.locator('#pdf-num')).toHaveValue('2');                  // b.pdf est à l'écran
   await page.keyboard.press('h');                                           // surligneur : un geste sur sa page
+  await expect(page.locator('#pdf-canvas[data-num="2"]')).toBeVisible();          // page 2 dessinée, pas l'ancien canvas
   const c = await page.locator('#pdf-canvas').boundingBox();
   await page.mouse.move(c.x + 50, c.y + 50); await page.mouse.down(); await page.mouse.move(c.x + 200, c.y + 90, { steps: 5 }); await page.mouse.up();
   await expect(page.locator('.pdf-calque [data-type="surlig"]')).toHaveCount(1);
