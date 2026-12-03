@@ -48,18 +48,25 @@
   // (/Dest, /A), un widget (/P, /Parent) ou un article (/B) des pages gardées pointe vers elle.
   // On retire donc des pages gardées (dans la copie lue, jetée ensuite) toute entrée qui atteint une
   // page non gardée ou l'arbre des pages. Les liens vers les pages gardées restent (voir la copie).
-  function isoler(lecteur, gardees) {
+  function isoler(lecteur, gardees, caviarde, avis, nom) {
     const { PDFDict, PDFArray, PDFRef, PDFName, PDFStream } = PDFLib, ctx = lecteur.context;
-    const garde = new Set(gardees.map(i => lecteur.getPage(i).ref));
-    const TYPE = PDFName.of('Type'), INTERDITS = ['/Page', '/Pages', '/Catalog'];
-    // vrai si `v` mène à une page non gardée, à l'arbre des pages ou au catalogue (parcours en
-    // profondeur, sans descendre dans les pages gardées : elles sont nettoyées elles aussi)
+    const garde = new Map(gardees.map(i => [lecteur.getPage(i).ref, i]));   // page → numéro (base 0) dans la source
+    const TYPE = PDFName.of('Type'), SUBTYPE = PDFName.of('Subtype'), RECT = PDFName.of('Rect'), INTERDITS = ['/Page', '/Pages', '/Catalog'];
+    // annotations des pages gardées (références)
+    const sur = new Set();
+    for (const ref of garde.keys()) { const a = ctx.lookup(ref).lookup(PDFName.of('Annots')); if (a instanceof PDFArray) a.asArray().forEach(x => sur.add(x)); }
+    const estAnnot = o => o.get(TYPE) === PDFName.of('Annot') || (o.has(SUBTYPE) && o.has(RECT));
+    // vrai si `v` mène à une page non gardée, à l'arbre des pages, au catalogue ou à une annotation qui n'est sur aucune
+    // page gardée (/IRT, /Popup, /Parent, action /Hide… : ces annotations peuvent n'avoir pas de /P) ; parcours en
+    // profondeur, sans descendre dans les pages ni les annotations gardées : elles sont nettoyées elles aussi
     const atteint = (v, vus = new Set()) => {
       if (v instanceof PDFRef) {
         if (vus.has(v)) return false;
         vus.add(v);
+        if (sur.has(v)) return false;
         const o = ctx.lookup(v), t = o instanceof PDFDict && o.get(TYPE), n = t && t.toString();
         if (INTERDITS.includes(n)) return !(n === '/Page' && garde.has(v));
+        if (o instanceof PDFDict && estAnnot(o)) return true;
         return atteint(o, vus);
       }
       if (v instanceof PDFStream) return atteint(v.dict, vus);
@@ -68,12 +75,25 @@
       return false;                              // nombres, noms, chaînes
     };
     const nettoyer = (d, sauf) => { for (const [k, x] of [...d.entries()]) if (!sauf.includes(k.toString()) && atteint(x)) d.delete(k); };
-    for (const ref of garde) {
+
+    const faits = new Set();
+    for (const [ref, i] of garde) {
       const page = ctx.lookup(ref), annots = page.lookup(PDFName.of('Annots'));
       if (annots instanceof PDFArray) for (const a of annots.asArray()) {
         const d = ctx.lookup(a);
         if (d instanceof PDFDict) nettoyer(d, ['/Subtype', '/Rect']);
       }
+      try { MPDS.pdfRessources.filtrerPage(ctx, page, faits); }   // ressources : copies filtrées (ressources.js)
+      catch (err) {
+        if (!(err instanceof MPDS.pdfRessources.Illisible)) throw err;
+        const n = i + 1;
+        const e = err.fem ? 'e' : '';   // « l'apparence … ne peut pas être lue »
+        if (caviarde) throw new Error('Caviardage impossible à garantir : ' + (err.quoi || 'le contenu') + ' de la page ' + n + ' de « ' + nom + ' » ne peut pas être lu' + e + ' (' + err.message + '). Export refusé.');
+        avis.push('Page ' + n + ' de « ' + nom + ' » : ' + (err.quoi || 'son contenu') + ' ne peut pas être lu' + e + ', ses ressources sont gardées en entier (des images d\'autres pages peuvent rester dans le fichier).');
+      }
+      page.delete(PDFName.of('B'));   // perles d'articles : les fils ne sont pas recopiés, et une perle sans /P tire la page retirée
+      // métadonnées propres à la page : orphelines après coup, mais pdf-lib écrit tous les objets du contexte
+      if (caviarde) for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) page.delete(PDFName.of(cle));
       nettoyer(page, ['/Parent', '/Annots', '/Contents', '/Resources']);   // /Parent : retiré par copyPages lui-même
     }
   }
@@ -136,9 +156,10 @@
       } catch (err) {
         throw new Error('« ' + src.nom + ' » ne peut pas être relu pour l\'export (' + err.message + ').');
       }
-      MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier);   // formulaire rempli puis aplati
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
-      isoler(lecteur, miennes.map(p => p.index));
+      const gardees = miennes.map(p => p.index);
+      MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees);   // formulaire rempli puis aplati
+      isoler(lecteur, gardees, caviarde, avis, src.nom);
       const cat = lecteur.catalog;
       if (cat.has(PDFName.of('Outlines'))) perdus.add('les signets');
       if (cat.has(PDFName.of('StructTreeRoot'))) perdus.add("le balisage d'accessibilité");
@@ -160,9 +181,15 @@
       const c = copies.get(p);
       const r = c.getRotation().angle, base = r % 90 ? 0 : r;   // /Rotate invalide : ignoré, comme PDF.js l'affiche
       c.setRotation(degrees((((base + p.rotation) % 360) + 360) % 360));
-      if (caviarde) for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) c.node.delete(PDFName.of(cle));   // métadonnées propres à la page
       sortie.addPage(c);
       await aplatir(sortie, c, p.annots || [], polices);
+    }
+    // Garde-fou indépendant du filtrage : aucune image du fichier que le contenu d'une page n'atteigne (ressources.js)
+    if (caviarde) {
+      await sortie.flush();   // les images incorporées à l'instant (signature, tampon) existent dans le contexte
+      const o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());
+      const orphelins = [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire')].filter(Boolean);
+      if (orphelins.length) throw new Error('Caviardage impossible à garantir : le fichier contiendrait ' + orphelins.join(' et ') + ' qu\'aucune page n\'affiche. Export refusé.');
     }
     // Garde-fou de confidentialité : aucune page hors de celles demandées ne doit voyager dans le fichier
     const TYPE = PDFName.of('Type');
