@@ -26,7 +26,7 @@
 
   function creer(ctx) {
     const { modele, bandeau } = ctx;
-    const infos = new Map();    // source → { n (champs remplissables), sig (signatures), pur (XFA sans AcroForm) }
+    let infos = new WeakMap();    // source → { n (champs remplissables), sig (signatures), pur (XFA sans AcroForm) }
     let jeton = 0;
 
     // ---- Bandeau : détection, avertissements, réinitialisation ----
@@ -183,7 +183,7 @@
       }
     }
 
-    return { detecter, poser, vider() { jeton++; infos.clear(); majBandeau(); } };
+    return { detecter, poser, maj: majBandeau, vider() { jeton++; infos = new WeakMap(); majBandeau(); } };
   }
 
   MPDS.pdfFormulaire = { creer };

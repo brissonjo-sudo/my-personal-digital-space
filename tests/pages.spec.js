@@ -7,6 +7,7 @@ const { test, expect, ouvrirApp } = require('./aide');
 const { pdfChiffre, pdfChiffreAes256 } = require('./pdf-chiffre');
 const P = require('@cantoo/pdf-lib');
 
+test.use({ launchOptions: { args: ['--js-flags=--expose-gc'] } });   // gc() : test de libération des octets
 test.beforeEach(async ({ page }) => { await ouvrirApp(page); });
 
 const bouton = (page, nom) => page.getByRole('button', { name: nom, exact: true });
@@ -780,4 +781,286 @@ test('imprimer : « Fermer » pendant la préparation abandonne l\'impression ; 
   await expect(page.locator('#pdf-impression')).toHaveCount(0);
   await expect(page.locator('#pdf-etat')).toHaveText('');
   expect(await page.evaluate(() => document.documentElement.classList.contains('pdf-imprime'))).toBe(false);
+});
+
+// ---- Fusion tronquée, focus clavier, source sans page ----
+test('fusion en cours : un fichier refusé ou une ouverture annulée ne tronque pas la fusion', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await retenirLents(page);
+  await deposer(page, [['base.pdf', 1], ['b.pdf', 1], ['lent.pdf', 1]]);     // ouvre base, ajoute b puis lent
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+  await deposer(page, [['notes.txt', 0]]);                                   // refusé : le document n'est pas remplacé
+  await expect(page.locator('#pdf-etat')).toContainText('n\'est pas un PDF');
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.dismiss(); });
+  await deposer(page, [['autre.pdf', 1]]);                                   // modifications à garder : ouverture refusée
+  await expect.poll(() => dialogues.length).toBe(1);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await expect(page.locator('#pdf-etat')).toContainText('2 pages ajoutées depuis 2 fichiers');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['base 1', 'b 1', 'lent 1']);
+});
+
+test('focus clavier : il reste dans la barre après Enregistrer, Imprimer, Extraire, Supprimer, Monter', async ({ page }) => {
+  await ouvrirDoc(page, 'foc.pdf', 3);
+  const telecharger = async nom => {
+    await bouton(page, nom).focus();
+    await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    await expect(page.locator('#pdf-etat')).toContainText('« ');
+  };
+  await telecharger('Enregistrer le PDF');
+  await expect(bouton(page, 'Enregistrer le PDF')).toBeFocused();
+  await coche(page, 1).check();
+  await telecharger('Extraire la sélection');
+  await expect(bouton(page, 'Extraire la sélection')).toBeFocused();
+  await intercepterImpression(page);
+  await bouton(page, 'Imprimer').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#pdf-etat')).toContainText('envoyé à l\'impression');
+  await expect(bouton(page, 'Imprimer')).toBeFocused();
+  await coche(page, 1).uncheck();
+  // bout de liste : le bouton cliqué se désactive, le focus passe au voisin actif
+  await bouton(page, 'Descendre la page').click();                           // page 2
+  await bouton(page, 'Monter la page').focus();
+  await page.keyboard.press('Enter');                                        // page 1 : « Monter » inactif
+  await expect(bouton(page, 'Monter la page')).toBeDisabled();
+  await expect(bouton(page, 'Descendre la page')).toBeFocused();
+  await bouton(page, 'Supprimer').focus();
+  await page.keyboard.press('Enter');
+  await bouton(page, 'Supprimer').focus();
+  await page.keyboard.press('Enter');                                        // reste une page : « Supprimer » inactif
+  await expect(page.locator('#pdf-nb')).toHaveText('1 page');
+  await expect(bouton(page, 'Supprimer')).toBeDisabled();
+  await expect(bouton(page, 'Pivoter à droite')).toBeFocused();
+});
+
+test('supprimer toutes les pages d\'un fichier ajouté : sa source est retirée, « Sans perte » redevient possible', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await modeFusion(page).click();
+  await deposer(page, [['b.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  await coche(page, 1).check(); await coche(page, 2).check();               // les deux pages de a.pdf
+  await bouton(page, 'Supprimer').click();
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await bouton(page, 'Compresser').click();
+  await bouton(page, 'Calculer').click();
+  await expect(page.locator('#pdf-comp-image')).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('#pdf-comp-sans-perte')).toContainText('Sans perte');
+  await expect(page.locator('#pdf-comp-sans-perte')).not.toContainText('indisponible');
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['b 1']);
+});
+
+test('focus clavier : le repli ne tombe jamais sur « Supprimer » ; Entrée répétée ne détruit rien', async ({ page }) => {
+  await ouvrirDoc(page, 'f6.pdf', 3);
+  await bouton(page, 'Descendre la page').focus();
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter');   // bas de liste : « Descendre » inactif
+  await expect(bouton(page, 'Descendre la page')).toBeDisabled();
+  await expect(bouton(page, 'Monter la page')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#pdf-nb')).toHaveText('3 pages');
+  page.on('dialog', d => d.accept());                                        // remplacer le document modifié
+  await ouvrirDoc(page, 'f7.pdf', 4);
+  for (let i = 0; i < 3; i++) await bouton(page, 'Descendre la page').click();   // page 4
+  await bouton(page, 'Monter la page').focus();
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => document.activeElement.id)).not.toBe('pdf-act-supprimer');
+  }
+  await expect(page.locator('#pdf-nb')).toHaveText('4 pages');
+});
+
+test('Ctrl+P : le focus reste sur le bouton de la barre qui l\'avait, ou dans le champ de page', async ({ page }) => {
+  await ouvrirDoc(page, 'a.pdf', 2);
+  await intercepterImpression(page);
+  await bouton(page, 'Pivoter à gauche').focus();
+  await page.keyboard.press('Control+p');
+  await expect(page.locator('#pdf-etat')).toContainText('envoyé à l\'impression');
+  await expect(bouton(page, 'Pivoter à gauche')).toBeFocused();
+  await page.locator('#pdf-num').focus();
+  await page.keyboard.press('Control+p');
+  await expect.poll(() => page.evaluate(() => __impressions.length)).toBe(2);
+  await expect(page.locator('#pdf-num')).toBeFocused();
+});
+
+test('fichier dont toutes les pages sont supprimées (annoté) : ses octets sont libérés', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__refs = {};
+    const lireOctets = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () { const o = await lireOctets.call(this); window.__refs[this.name] = new WeakRef(o); return o; };
+  });
+  await ouvrirDoc(page, 'a.pdf', 1);
+  await modeFusion(page).click();
+  // chaque rendu pose un nouveau canvas : on marque celui posé quand la page 2 est affichée (un rendu périmé n'est jamais posé)
+  await page.evaluate(() => (document.getElementById('pdf-canvas').dataset.num = 'avant', new MutationObserver(() => {
+    const cv = document.getElementById('pdf-canvas');
+    if (cv && !cv.dataset.num) cv.dataset.num = document.getElementById('pdf-num').value;
+  }).observe(document.body, { childList: true, subtree: true })));
+  await deposer(page, [['b.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await expect(page.locator('#pdf-num')).toHaveValue('2');                  // b.pdf est à l'écran
+  await page.keyboard.press('h');                                           // surligneur : un geste sur sa page
+  await expect(page.locator('#pdf-canvas[data-num="2"]')).toBeVisible();          // page 2 dessinée, pas l'ancien canvas
+  const c = await page.locator('#pdf-canvas').boundingBox();
+  await page.mouse.move(c.x + 50, c.y + 50); await page.mouse.down(); await page.mouse.move(c.x + 200, c.y + 90, { steps: 5 }); await page.mouse.up();
+  await expect(page.locator('.pdf-calque [data-type="surlig"]')).toHaveCount(1);
+  await coche(page, 2).check();
+  await bouton(page, 'Supprimer').click();
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect.poll(async () => {
+    await page.evaluate(() => gc());
+    return page.evaluate(() => [!!__refs['a.pdf'].deref(), !!__refs['b.pdf'].deref()]);
+  }, { timeout: 15000 }).toEqual([true, false]);
+});
+
+test('fichier supprimé pendant la pose de la couche formulaire : aucune erreur dans la page', async ({ page }) => {
+  await page.evaluate(() => {
+    const ouvrir = MPDS.pdfjs.ouvrir;
+    MPDS.pdfjs.ouvrir = async ab => {   // getAnnotations de chaque page retardé : la source disparaît pendant l'attente
+      const t = await ouvrir(ab), p = t.promise.then(doc => {
+        const gp = doc.getPage.bind(doc);
+        doc.getPage = async i => { const pg = await gp(i), ga = pg.getAnnotations.bind(pg); pg.getAnnotations = (...a) => new Promise(r => setTimeout(r, 400)).then(() => ga(...a)); return pg; };
+        return doc;
+      });
+      Object.defineProperty(t, 'promise', { value: p });
+      return t;
+    };
+  });
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await deposer(page, [['a.pdf', 1], ['b.pdf', 1]]);
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await page.waitForTimeout(1000);
+  await mini(page, 2).click();                                              // affiche b : la pose attend getAnnotations
+  await expect(page.locator('#pdf-num')).toHaveValue('2');
+  await expect(page.locator('#pdf-canvas')).toBeVisible();
+  await bouton(page, 'Supprimer').click();                                  // détruit b pendant l'attente
+  await page.waitForTimeout(1200);                                          // un rejet non rattrapé ferait échouer le test (pageerror)
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+});
+
+// ---- Arrivées en attente du mode fusion : seule un remplacement effectif ou Fermer les abandonne ----
+// Document modifié, mode fusion : « lent.pdf » se lit (ajout en cours), « b.pdf » attend derrière lui.
+async function deuxDepotsEnAttente(page) {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await bouton(page, 'Pivoter à droite').click();                           // modifications à garder : remplacer demande confirmation
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+}
+test('deux dépôts en attente : « Ouvrir un PDF » refusé ou raté ne fait disparaître aucun des deux', async ({ page }) => {
+  await deuxDepotsEnAttente(page);
+  const dialogues = [];
+  page.on('dialog', d => { dialogues.push(d.message()); d.dismiss(); });
+  const octets = await page.evaluate(async () => [...new Uint8Array(await Fab.pdf('x', [[{ t: 'X', x: 72, y: 700 }]]).arrayBuffer())]);
+  await page.locator('#pdf-fichier').setInputFiles({ name: 'autre.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) });   // refusé
+  await expect.poll(() => dialogues.length).toBe(1);
+  await page.locator('#pdf-fichier').setInputFiles({ name: 'faux.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pas un pdf') });   // raté
+  await expect(page.locator('#pdf-etat')).toContainText('faux.pdf');
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('.pdf-mini')).toHaveCount(3);
+  expect(textes(await exporter(page, 'Enregistrer le PDF'))).toEqual(['Page 1', 'lent 1', 'b 1']);
+});
+
+for (const [cas, agir] of [
+  ['remplacement accepté', async page => {
+    const octets = await page.evaluate(async () => [...new Uint8Array(await Fab.pdf('x', [[{ t: 'X', x: 72, y: 700 }]]).arrayBuffer())]);
+    await page.locator('#pdf-fichier').setInputFiles({ name: 'neuf.pdf', mimeType: 'application/pdf', buffer: Buffer.from(octets) });
+    await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  }],
+  ['Fermer', async page => { await bouton(page, 'Fermer').click(); await expect(page.locator('#pdf-vide')).toBeVisible(); }],
+]) {
+  test('deux dépôts en attente : ' + cas + ' les abandonne, sans PDF fantôme', async ({ page }) => {
+    await deuxDepotsEnAttente(page);
+    page.on('dialog', d => d.accept());
+    await agir(page);
+    await page.evaluate(() => __lacher());
+    await page.waitForTimeout(800);
+    await expect(page.locator('.pdf-mini')).toHaveCount(cas === 'Fermer' ? 0 : 1);
+    if (cas !== 'Fermer') await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  });
+}
+
+// Chronologie : arrivées déposées avant le remplacement (abandonnées s'il aboutit), après lui (ajoutées au nouveau document)
+const octetsPdf = (page, t) => page.evaluate(async t => [...new Uint8Array(await Fab.pdf('x', [[{ t, x: 72, y: 700, taille: 48 }]]).arrayBuffer())], t);
+const choisir = async (page, nom) => page.locator('#pdf-fichier').setInputFiles({ name: nom, mimeType: 'application/pdf', buffer: Buffer.from(await octetsPdf(page, nom)) });
+
+test('dépôt hors mode fusion : il remplace le document et abandonne les arrivées en attente', async ({ page }) => {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Ajout de « lent.pdf »');
+  await modeFusion(page).click();                                           // mode coupé
+  await deposer(page, [['neuf.pdf', 1]]);
+  await expect(page.locator('#pdf-nom')).toHaveText('neuf.pdf');
+  await page.evaluate(() => __lacher());
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+});
+
+test('« Ouvrir un PDF » (visionneuse vide, mode fusion) : un PDF glissé pendant le chargement s\'y ajoute', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await choisir(page, 'lent.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('#pdf-nom')).toHaveText('lent.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+});
+
+test('« Ouvrir un PDF » accepté sur un document ouvert : un PDF glissé pendant le chargement s\'ajoute au nouveau', async ({ page }) => {
+  await ouvrirDoc(page, 'base.pdf', 1);
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await choisir(page, 'lent.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await page.evaluate(() => __lacher());
+  await expect(page.locator('#pdf-nom')).toHaveText('lent.pdf');
+  await expect(page.locator('.pdf-mini')).toHaveCount(2);
+  await expect(page.locator('#pdf-etat')).toContainText('1 page ajoutée depuis « c.pdf »');
+});
+
+test('« Ouvrir un PDF » choisi après deux dépôts en attente : le fichier choisi s\'ouvre, les dépôts d\'avant sont abandonnés', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await retenirLents(page);
+  await deposer(page, [['lent.pdf', 1]], [['b.pdf', 1]]);
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « lent.pdf »');
+  await page.evaluate(() => {   // le fichier choisi ne se lit qu'après « lent.pdf » : b.pdf passe avant lui s'il n'attend pas
+    const lireOctets = File.prototype.arrayBuffer, feu = new Promise(r => { window.__lacher2 = r; });
+    File.prototype.arrayBuffer = function () { return this.name === 'xchoisi.pdf' ? feu.then(() => lireOctets.call(this)) : lireOctets.call(this); };
+  });
+  await choisir(page, 'xchoisi.pdf');
+  await page.evaluate(() => __lacher());
+  await page.waitForTimeout(500);
+  await page.evaluate(() => __lacher2());
+  await expect(page.locator('#pdf-nom')).toHaveText('xchoisi.pdf');
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect(page.locator('#pdf-nom')).toHaveText('xchoisi.pdf');
+});
+
+test('deux « Ouvrir un PDF » avec un dépôt entre les deux : le dernier fichier choisi s\'ouvre, le dépôt est abandonné', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/pdf'; });
+  await modeFusion(page).click();
+  await page.evaluate(() => {   // lecture de chaque fichier choisi retenue jusqu'à son feu
+    const lireOctets = File.prototype.arrayBuffer, feux = {};
+    for (const n of ['xun.pdf', 'xdeux.pdf']) feux[n] = new Promise(r => { window['__feu_' + n.slice(0, -4)] = r; });
+    File.prototype.arrayBuffer = function () { return feux[this.name] ? feux[this.name].then(() => lireOctets.call(this)) : lireOctets.call(this); };
+  });
+  await choisir(page, 'xun.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « xun.pdf »');
+  await deposer(page, [['c.pdf', 1]]);
+  await choisir(page, 'xdeux.pdf');
+  await expect(page.locator('#pdf-etat')).toContainText('Chargement de « xdeux.pdf »');
+  await page.evaluate(() => __feu_xun());
+  await page.waitForTimeout(800);
+  await page.evaluate(() => __feu_xdeux());
+  await expect(page.locator('#pdf-nom')).toHaveText('xdeux.pdf');
+  await page.waitForTimeout(800);
+  await expect(page.locator('.pdf-mini')).toHaveCount(1);
+  await expect(page.locator('#pdf-nom')).toHaveText('xdeux.pdf');
 });

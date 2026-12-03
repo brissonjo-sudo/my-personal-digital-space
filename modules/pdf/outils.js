@@ -147,6 +147,7 @@
     return {
       poser: calque.poser,
       maj,
+      purger: annotations.purger,
       vider() { calque.fermer(); annotations.vider(); caviardage.fermer(); maj(); },
       detruire() { document.removeEventListener('keydown', surTouche); },
     };

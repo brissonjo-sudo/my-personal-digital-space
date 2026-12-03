@@ -2,7 +2,7 @@
 // l'en-tête), où les PDF glissés à la chaîne s'ajoutent au lieu de remplacer le document, et où le panneau Pages
 // devient une planche de petites miniatures groupées par fichier (pdf.css, miniatures.js). Rien n'est stocké.
 // Dépend de depot.js. Publie MPDS.pdfFusion.creer(ctx).
-//   ctx = { modele, module, zone (#pdf-fusion), bouton, jeton() (ouverture en cours), ouvrirTous(fichiers),
+//   ctx = { modele, module, zone (#pdf-fusion), bouton, jeton() (remplacement du document), ouvrirTous(fichiers),
 //           surAjout(source, première page ajoutée), rafraichir(), message(texte, erreur) }
 (() => {
   'use strict';
@@ -45,19 +45,25 @@
     }
 
     // Arrivées du mode, à la chaîne : chacune attend la précédente, ouverture comprise (un PDF glissé pendant que le
-    // premier s'ouvre s'y ajoute au lieu de l'annuler). Un document ouvert exprès (remplacer) annule celles en attente.
-    let arrivees = Promise.resolve(), remplacements = 0;
+    // premier s'ouvre s'y ajoute au lieu de l'annuler). Chacune a un numéro. Un remplacement du document (remplacer)
+    // en cours fait attendre toutes les arrivées ; s'il aboutit (ou Fermer), celles arrivées AVANT lui sont abandonnées
+    // (seuil), celles d'après s'ajoutent au nouveau document ; refusé ou raté, il ne touche à aucune.
+    let arrivees = Promise.resolve(), numero = 0, seuil = 0;
+    const remplacements = new Set();
     function enchainer(fichiers) {
-      const r = remplacements;
-      arrivees = arrivees.then(() => {
-        if (r !== remplacements) return null;
+      const k = ++numero;
+      arrivees = arrivees.then(async () => {
+        while (remplacements.size) await Promise.all(remplacements);   // un remplacement lancé pendant l'attente compte aussi
+        if (k <= seuil) return null;
         return modele.liste.length ? ajouter(fichiers) : ctx.ouvrirTous(fichiers);
       }).catch(messageErreur);
     }
+    // ouvrir(abandonner) : doit appeler abandonner() au moment où le document est effectivement remplacé ou fermé
     function remplacer(ouvrir) {
-      remplacements++;
-      const p = ouvrir();
-      arrivees = p.catch(() => {});   // l'erreur va à l'appelant ; la chaîne continue
+      const avant = numero;
+      const p = ouvrir(() => { seuil = Math.max(seuil, avant); });
+      const fin = p.catch(() => {}).then(() => remplacements.delete(fin));   // l'erreur va à l'appelant ; la chaîne continue
+      remplacements.add(fin);
       return p;
     }
 
@@ -76,7 +82,7 @@
     return {
       get actif() { return actif; },
       ajouter, remplacer,
-      deposer: fichiers => (actif ? enchainer(fichiers) : remplacer(() => ctx.ouvrirTous(fichiers))),
+      deposer: fichiers => (actif ? enchainer(fichiers) : remplacer(a => ctx.ouvrirTous(fichiers, a))),
     };
   }
 
