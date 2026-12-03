@@ -402,3 +402,52 @@ test('supprimer toutes les pages du PDF à formulaire dans un lot : le bandeau e
   await expect(bandeau(page)).toBeHidden();
   await expect(page.locator('#pdf-form-reinit')).toBeHidden();
 });
+
+// Revue : une valeur déjà dans le fichier (sans apparence) et hors WinAnsi serait régénérée en Helvetica, « ? » à la place
+// du caractère : l'export doit le dire, en nommant le champ et le caractère
+test('valeur de champ hors WinAnsi sans apparence : avis nommant le champ et le caractère, valeur correcte non signalée', async ({ page }) => {
+  const doc = await P.PDFDocument.create(), p1 = doc.addPage([595, 842]), form = doc.getForm();
+  const nom = form.createTextField('nom'); nom.addToPage(p1, rect(CHAMPS.nom));
+  const ville = form.createTextField('ville'); ville.addToPage(p1, rect(CHAMPS.ville));
+  nom.acroField.dict.set(P.PDFName.of('V'), P.PDFHexString.fromText('Łukasz'));
+  ville.acroField.dict.set(P.PDFName.of('V'), P.PDFHexString.fromText('Besançon'));
+  for (const c of [nom, ville]) for (const w of c.acroField.getWidgets()) w.dict.delete(P.PDFName.of('AP'));
+  const octets = await doc.save({ updateFieldAppearances: false });   // sinon save() fabrique l'apparence manquante
+  const avis = await page.evaluate(async o => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const source = { nom: 'x.pdf', octets: new Uint8Array(o).buffer }, avis = [];
+    await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0 }], avis);
+    return avis;
+  }, [...octets]);
+  expect(avis.some(a => a.includes('« nom »') && a.includes('U+0141'))).toBe(true);
+  expect(avis.some(a => a.includes('ville'))).toBe(false);
+});
+
+// Listes déroulantes et listes à choix : même régénération en Helvetica. Champs sur la page 2 seulement : pas d'avis
+// quand la page est retirée (extraction) ou caviardée.
+async function listes() {
+  const doc = await P.PDFDocument.create(), p1 = doc.addPage([595, 842]), p2 = doc.addPage([595, 842]), form = doc.getForm();
+  const valeur = (c, v) => c.acroField.dict.set(P.PDFName.of('V'), P.PDFHexString.fromText(v));
+  const dd = form.createDropdown('ville'); dd.addOptions(['Łódź', 'Paris']); dd.addToPage(p1, rect(CHAMPS.ville)); valeur(dd, 'Łódź');
+  const ol = form.createOptionList('region'); ol.addOptions(['Gdańsk', 'Lyon']); ol.addToPage(p1, { x: 72, y: 300, width: 200, height: 60 }); valeur(ol, 'Gdańsk');
+  const t2 = form.createTextField('seulementP2'); t2.addToPage(p2, rect(CHAMPS.nom)); valeur(t2, 'Øyvind Ł');
+  for (const c of form.getFields()) for (const w of c.acroField.getWidgets()) w.dict.delete(P.PDFName.of('AP'));
+  return doc.save({ updateFieldAppearances: false });
+}
+
+test('liste déroulante et liste à choix hors WinAnsi : avis nommant le champ ; champ d\'une page retirée ou caviardée : aucun avis', async ({ page }) => {
+  const octets = await listes();
+  const r = await page.evaluate(async o => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const buf = () => new Uint8Array(o).buffer, source = { nom: 'x.pdf', octets: buf(), doc: await (await MPDS.pdfjs.ouvrir(buf())).promise };
+    const ext = [], cav = [];
+    await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0 }], ext);
+    await MPDS.pdfExport.construire([{ source, index: 0, rotation: 0, annots: [] }, { source, index: 1, rotation: 0, annots: [{ type: 'caviar', x: 0, y: 0, w: 50, h: 50 }] }], cav);
+    return { ext, cav };
+  }, [...octets]);
+  for (const avis of [r.ext, r.cav]) {
+    expect(avis.some(a => a.includes('« ville »') && a.includes('U+0141'))).toBe(true);
+    expect(avis.some(a => a.includes('« region »') && a.includes('U+0144'))).toBe(true);
+    expect(avis.some(a => a.includes('seulementP2'))).toBe(false);
+  }
+});
