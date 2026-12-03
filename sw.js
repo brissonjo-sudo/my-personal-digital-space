@@ -89,34 +89,66 @@ const PRECACHE = [
 const PRECACHE_OPTIONNEL = ['https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js', 'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js'];
 
 const LOCAUX = new Set(PRECACHE.filter(u => /^\.\/.+\.(js|css|woff2)$/.test(u)).map(u => new URL(u, self.location).href));
+// Fichiers du précache hors coquille locale : remis en cache à la volée si un cache a été purgé (voir fetch)
+const PRECACHES = new Set([...PRECACHE, ...PRECACHE_OPTIONNEL].map(u => new URL(u, self.location).href));
 
 // OCR, lecture HEIC (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
 const NPM = 'https://cdn.jsdelivr.net/npm';
 const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`, `${NPM}/marked@`, `${NPM}/libheif-js@`];
 
+// Ajoute au cache les entrées du précache qui y manquent (toutes à l'installation ; les manquantes après
+// une purge par l'ancien outil, même origine : les libs chargées à la demande ne seraient sinon jamais rechargées).
+async function remplir(cache) {
+  const present = new Set((await cache.keys()).map(r => r.url));
+  const manque = u => !present.has(new URL(u, self.location).href);
+  // mode:'cors' pour les URLs CDN : cdnjs envoie Access-Control-Allow-Origin:*,
+  // donc addAll valide les statuts (échoue proprement sur 404) et la réponse
+  // n'est pas opaque — les <script crossorigin> et importScripts la réutilisent.
+  await cache.addAll(PRECACHE.filter(manque).map(u =>
+    new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin' })
+  ));
+  await Promise.all(PRECACHE_OPTIONNEL.filter(manque).map(u => cache.add(new Request(u, { mode: 'cors' })).catch(() => {})));
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const cache = await caches.open(VERSION);
-    // mode:'cors' pour les URLs CDN : cdnjs envoie Access-Control-Allow-Origin:*,
-    // donc addAll valide les statuts (échoue proprement sur 404) et la réponse
-    // n'est pas opaque — les <script crossorigin> et importScripts la réutilisent.
-    await cache.addAll(PRECACHE.map(u =>
-      new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin' })
-    ));
-    await Promise.all(PRECACHE_OPTIONNEL.map(u => cache.add(new Request(u, { mode: 'cors' })).catch(() => {})));
+    await remplir(await caches.open(VERSION));
     await self.skipWaiting();
   })());
 });
 
+// L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
+// toucher à ses caches, seulement aux anciennes versions des nôtres.
+// Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
+// on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
+// shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
+// Une copie qui échoue (quota…) laisse l'ancien cache en place : la migration est reprise à la navigation suivante (voir fetch).
+// toutes : à l'activation, toute autre version ; à la navigation, seulement les plus anciennes (l'ancien worker
+// ne doit pas vider le cache d'une version plus récente en cours d'installation). Nom non numérique : NaN, non touché.
+const numero = n => Number(n.slice(PREFIXE.length + 1));   // 'mpds-v8' → 8
+async function migrer(toutes) {
+  const courant = await caches.open(VERSION);
+  for (const n of (await caches.keys()).filter(n => n.startsWith(PREFIXE) && n !== VERSION && (toutes || numero(n) < numero(VERSION)))) {
+    let complet = true;
+    try {
+      const ancien = await caches.open(n);
+      for (const req of await ancien.keys()) {
+        try {
+          if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
+            const rep = await ancien.match(req);
+            if (rep) await courant.put(req, rep);
+          }
+        } catch { complet = false; }
+      }
+    } catch { complet = false; }
+    if (complet) await caches.delete(n);
+  }
+}
+
 self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const noms = await caches.keys();
-    // L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
-    // toucher à ses caches, seulement aux anciennes versions des nôtres.
-    await Promise.all(noms.filter(n => n.startsWith(PREFIXE) && n !== VERSION).map(n => caches.delete(n)));
-    await self.clients.claim();
-  })());
+  // claim() dans tous les cas : un échec de migration ne doit pas empêcher l'activation
+  event.waitUntil(migrer(true).catch(() => {}).finally(() => self.clients.claim()));
 });
 
 // Réseau d'abord, revalidé auprès du serveur : un fetch ordinaire passe par le cache HTTP
@@ -133,14 +165,22 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const reseau = await frais(req);
-        // Seule la vraie page est conservée : une 404 ou une autre page visitée
-        // remplacerait sinon l'application hors-ligne.
-        if (reseau.ok && /\/(index\.html)?$/.test(new URL(req.url).pathname)) {
-          (await caches.open(VERSION)).put('./index.html', reseau.clone());
+        // Seule la vraie page (racine de l'application) est conservée : une 404, un listing de dossier
+        // ou une autre page visitée remplacerait sinon l'application hors-ligne.
+        const chemin = new URL(req.url).pathname, racine = new URL('./', self.registration.scope).pathname;
+        if (reseau.ok && (chemin === racine || chemin === racine + 'index.html')) {
+          // Entretien du cache en arrière-plan : un stockage qui refuse d'écrire ne doit pas priver de la page reçue.
+          const copie = reseau.clone();   // le corps ne se lit qu'une fois
+          event.waitUntil((async () => {
+            const cache = await caches.open(VERSION);
+            await cache.put('./index.html', copie);   // avant remplir : sinon il la reprendrait du cache HTTP, peut-être périmée
+            await remplir(cache);
+          })().catch(() => {}));
+          event.waitUntil(migrer().catch(() => {}));   // reprend une migration restée incomplète (quota à l'activation)
         }
         return reseau;
       } catch {
-        return (await caches.match('./index.html')) || Response.error();
+        return (await (await caches.open(VERSION)).match('./index.html')) || Response.error();
       }
     })());
     return;
@@ -153,10 +193,10 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const reseau = await frais(req);
-        if (reseau.ok) (await caches.open(VERSION)).put(req, reseau.clone());
+        if (reseau.ok) { const copie = reseau.clone(); event.waitUntil(caches.open(VERSION).then(c => c.put(req, copie)).catch(() => {})); }
         return reseau;
       } catch {
-        return (await caches.match(req)) || Response.error();
+        return (await (await caches.open(VERSION)).match(req)) || Response.error();
       }
     })());
     return;
@@ -164,14 +204,18 @@ self.addEventListener('fetch', event => {
 
   // Tout le reste (libs épinglées, icône, manifeste) : cache d'abord, repli réseau.
   event.respondWith((async () => {
-    const enCache = await caches.match(req);
+    // Lecture dans NOTRE cache seulement : caches.match() verrait aussi celui de l'ancien outil, qui précache
+    // les mêmes libs, et le nôtre ne se reconstruirait jamais.
+    const cache = await caches.open(VERSION);
+    const enCache = await cache.match(req);
     if (enCache) return enCache;
     const reponse = await fetch(req);
     // Fichiers de l'OCR (~5 Mo), pdf-lib et marked (versions épinglées) : téléchargés au premier
-    // usage seulement, puis conservés pour un usage hors-ligne.
-    if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && (reponse.ok || reponse.type === 'opaque')) {
-      const cache = await caches.open(VERSION);
-      await cache.put(req, reponse.clone());
+    // usage seulement, puis conservés pour un usage hors-ligne. Le précache est aussi reconstitué ici
+    // (cache purgé par l'ancien outil, même origine) : sans cela, plus rien hors-ligne avant la prochaine VERSION.
+    // Précache : réponse ok seulement (une erreur ou une réponse opaque en cache casserait un <script crossorigin>).
+    if (OCR_PREFIXES.some(p => req.url.startsWith(p)) ? (reponse.ok || reponse.type === 'opaque') : PRECACHES.has(req.url) && reponse.ok) {
+      event.waitUntil(cache.put(req, reponse.clone()).catch(() => {}));   // échec d'écriture (quota) : la réponse est servie quand même
     }
     return reponse;
   })());
