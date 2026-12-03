@@ -64,6 +64,7 @@ function lireCommeArrayBuffer(fichier) {
 // de rapport à l'extraction du ZIP). Réinitialisés par « Vider ».
 const nomsSortie     = new Set();
 const dossiersImages = new Set();
+let generation = 0;   // +1 à chaque « Vider » : une conversion commencée avant n'ajoute plus rien
 
 function reserverUnique(ensemble, base) {
   let candidat = base, n = 2;
@@ -113,6 +114,9 @@ function creerTurndown() {
   // converti des lignes et cellules est ignoré, d'où une sortie vide pour elles.
   // Titre sur plusieurs lignes (<br>, fréquent dans les EPUB et titres Word) : un
   // titre Markdown tient sur une ligne, sinon la suite devient un simple paragraphe
+  // « < » échappé aussi dans le texte : <javascript:…> serait un lien automatique, <a href=…> du HTML brut
+  const echapperTd = td.escape.bind(td);
+  td.escape = s => echapperTd(s).replace(/</g, '\\<');
   td.addRule('titre', {
     filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     replacement: (contenu, n) => {
@@ -483,16 +487,16 @@ async function convPdf(ab, nom) {
     // PDF très court (« Vu le 12/03 ») est converti tel quel ; sans texte ni image, rien à reconnaître.
     const totalChars = pages.reduce((n, p) => n + p.lignes.reduce((m, l) => m + l.texte.length, 0), 0);
     if (totalChars < SEUIL_PDF_SCAN && pages.some(p => p.scannee)) {
-      return `# ${baseName(nom)}\n\n> ⚠️ Ce PDF semble être un scan (image) : aucun texte n'a pu être extrait. Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
+      return `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ Ce PDF semble être un scan (image) : aucun texte n'a pu être extrait. Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
     }
-    if (!totalChars) return `# ${baseName(nom)}\n\n> ⚠️ ${PDF_VIDE}\n`;
+    if (!totalChars) return `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ ${PDF_VIDE}\n`;
 
     // Pages scannées au milieu d'un PDF texte (annexe signée, courrier numérisé)
     const scannees = pages.flatMap((p, i) => p.scannee ? [i + 1] : []);
     const note = scannees.length
       ? [`> ⚠️ ${libellePages(scannees)} : image presque sans texte (scan probable). Utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.`]
       : [];
-    return [`# ${baseName(nom)}`, ...note, ...blocsPages(pages)].join('\n\n') + '\n';
+    return [`# ${echapperLiens(baseName(nom))}`, ...note, ...blocsPages(pages)].join('\n\n') + '\n';
   } finally {
     // Libérer le document côté worker : sans cela, chaque PDF converti
     // reste en mémoire jusqu'à la fermeture de l'onglet.
@@ -640,10 +644,10 @@ async function ocrDocument(fichier, nom, progression) {
     // Moyenne pondérée par les caractères reconnus : une page blanche (verso d'un recto verso) est lue à
     // 0 % et ferait passer un bon scan pour une copie dégradée. Aucun texte du tout : rien n'est jugé.
     const car = confiances.reduce((s, x) => s + x.n, 0);
-    if (!car) return { md: `# ${baseName(nom)}\n\n> ⚠️ ${OCR_SANS_TEXTE}\n`, confiance: null };
+    if (!car) return { md: `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ ${OCR_SANS_TEXTE}\n`, confiance: null };
     const confiance = Math.round(confiances.reduce((s, x) => s + x.c * x.n, 0) / car);
     const portee = numerosOcr.length === nbPages ? 'Texte obtenu' : `${libellePages(numerosOcr)} : texte obtenu`;
-    const blocs = [`# ${baseName(nom)}`,
+    const blocs = [`# ${echapperLiens(baseName(nom))}`,
       `> ${portee} par reconnaissance optique (OCR), confiance moyenne ${confiance} % : ` +
         (confiance < OCR_CONFIANCE_DOC ? '⚠️ texte probablement inexploitable (copie trop dégradée) ; renumérisez le document si possible (300 ppp, page à plat).'
           : 'à relire, des erreurs sont possibles.') +
@@ -697,12 +701,12 @@ function lancerOcr(li, resultat, bouton) {
 // Photo : son texte ne s'obtient que par OCR, lancé à la demande depuis le
 // journal (environ 5 Mo à télécharger la première fois)
 const convImage = async (ab, nom) =>
-  `# ${baseName(nom)}\n\n> ⚠️ Image : utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
+  `# ${echapperLiens(baseName(nom))}\n\n> ⚠️ Image : utilisez « Reconnaître le texte (OCR) » dans le journal de conversion.\n`;
 
 // .txt → Markdown
 async function convTxt(ab, nom) {
   const texte = detecterEtDecoder(ab);
-  return `# ${baseName(nom)}\n\n${texte.trim()}\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${texte.trim()}\n`;
 }
 
 // .md → Markdown tel quel (pour l'exporter en Word ou en PDF)
@@ -814,8 +818,8 @@ function partiesMime(brut, acc = [], profondeur = 0) {
 // Fichiers extraits : « image », ou « fichier » s'il y a des pièces jointes (courriel)
 const motFichiers = fichiers => fichiers.some(f => f.chemin.startsWith('pieces-jointes/')) ? 'fichier' : 'image';
 
-// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses encodés)
-const lienFichier = chemin => encodeURI(chemin).replace(/[()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+// Chemin de fichier → cible de lien Markdown (espaces, accents, parenthèses, # et apostrophe encodés ; « ? » ne peut pas s'y trouver, voir « nom sûr »)
+const lienFichier = chemin => encodeURI(chemin).replace(/[()#']/g,c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
 // .eml → Markdown : en-têtes, corps (HTML de préférence, via convHtml), images
 // intégrées (cid:) et pièces jointes extraites dans pieces-jointes/<document>/
@@ -870,7 +874,7 @@ async function convEml(ab, nom, ctx) {
     corps = r.md.trim();
     imagesHtml = r.images;
   } else if (texte !== null) {
-    corps = texte.trim();
+    corps = echapperLiens(texte.trim());
   }
 
   const champ = (titre, cle) => entetes[cle] ? [`- **${titre} :** ${echapperMd(decoderEntete(entetes[cle]).trim())}`] : [];
@@ -902,10 +906,27 @@ async function convEpub(ab, nom, ctx) {
   const ordre = tous('itemref').map(r => manifeste.get(r.attrs.idref)).filter(c => c && zip.file(c));
   if (!ordre.length) throw new Error('Aucun chapitre trouvé dans ce fichier EPUB.');
 
-  const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [];
+  const td = creerTurndown(), images = [], imageParChemin = new Map(), chapitres = [], avis = [];
   for (const chemin of ordre) {
-    const doc = new DOMParser().parseFromString(await zip.file(chemin).async('text'), 'text/html');
+    // XHTML d'abord : en text/html, un <title/>, <script/> ou <style/> auto-fermant n'est pas fermé et avale la suite
+    // du chapitre. Fichier mal formé (BOM, &nbsp; sans DTD, pas d'espace de noms…) : analyse tolérante en text/html,
+    // après avoir ouvert et refermé ces trois éléments pour la même raison.
+    const brut = (await zip.file(chemin).async('text')).replace(/^\uFEFF/, '');
+    let doc = new DOMParser().parseFromString(brut, 'application/xhtml+xml');
+    if (doc.querySelector('parsererror') || !doc.body) {
+      doc = new DOMParser().parseFromString(brut.replace(/<(title|script|style)\b((?:[^<>=]|=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["']))*?)\/>/gi, '<$1$2></$1>'), 'text/html');
+      // Du balisage dans un title/script/style : un élément mal refermé a avalé du texte du chapitre
+      if ([...doc.querySelectorAll('title, script, style')].some(e => /<\/?[a-z][^>]*>/i.test(e.textContent))) {
+        avis.push(`⚠️ Chapitre « ${chemin} » : une partie du texte a peut-être été perdue (balisage invalide).`);
+      }
+    }
     doc.querySelectorAll('script, style').forEach(e => e.remove());
+    // Titres sous celui du livre (h1 → h2…), dans le DOM : une ligne « # » d'un bloc de code ne doit pas bouger
+    for (const h of doc.querySelectorAll('h1, h2, h3, h4, h5')) {
+      const n = doc.createElement('h' + (Number(h.localName[1]) + 1));
+      n.append(...h.childNodes);
+      h.replaceWith(n);
+    }
     // Image dans un SVG (couverture) → <img>, seule forme que Turndown restitue
     for (const im of doc.querySelectorAll('svg image')) {
       const img = doc.createElement('img');
@@ -931,11 +952,11 @@ async function convEpub(ab, nom, ctx) {
       if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href'))) a.removeAttribute('href');
     }
     neutraliserLiens(doc);
-    const md = td.turndown(doc.body.innerHTML).trim().replace(/^(#{1,5}) /gm, '#$1 ');
+    const md = td.turndown(doc.body.innerHTML).trim();
     if (md) chapitres.push(md);
   }
   const titre = premierXml(racine, 'dc:title');
-  return { md: [`# ${echapperMd((titre && texteXml(titre).trim()) || baseName(nom))}`, ...chapitres].join('\n\n') + '\n', images };
+  return { md: [`# ${echapperMd((titre && texteXml(titre).trim()) || baseName(nom))}`, ...chapitres].join('\n\n') + '\n', images, avis };
 }
 
 // =====================================================================
@@ -1131,10 +1152,11 @@ async function traiterFichiers(fileList, avis = []) {
   // Chaque travailleur pioche le fichier suivant dès qu'il a fini le sien,
   // donc les lignes du journal apparaissent dans l'ordre de dépôt.
   const fichiers = Array.from(fileList);
+  const gen = generation;   // « Vider » pendant le lot : les fichiers restants sont abandonnés
   let prochain = 0;
   const travailleur = async () => {
-    while (prochain < fichiers.length) {
-      await traiterUnFichier(fichiers[prochain++], avis);
+    while (prochain < fichiers.length && gen === generation) {
+      await traiterUnFichier(fichiers[prochain++], avis, gen);
     }
   };
   const nbTravailleurs = Math.min(CONVERSIONS_MAX_PARALLELES, fichiers.length);
@@ -1142,7 +1164,7 @@ async function traiterFichiers(fileList, avis = []) {
   mettreAJourBoutonZip();
 }
 
-async function traiterUnFichier(fichier, avis = []) {
+async function traiterUnFichier(fichier, avis = [], gen = generation) {
   const nom    = fichier.name;
   const ext    = extOf(nom);
   const id     = 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
@@ -1171,7 +1193,9 @@ async function traiterUnFichier(fichier, avis = []) {
   // suffixes _2, _3… même si les conversions parallèles finissent dans le désordre.
   const sortie = reserverSortie(nom);
   try {
-    const { md, images } = await convertir(fichier, ext, nom, { dossierImages: sortie.dossierImages });
+    const { md, images, avis: avisConv = [] } = await convertir(fichier, ext, nom, { dossierImages: sortie.dossierImages });
+    // « Vider » a eu lieu entre-temps : résultat écarté, et son nom (déjà libéré, peut-être repris) n'est pas touché
+    if (gen !== generation) return;
 
     // Détecter alerte scan PDF : document entier, ou pages scannées (note de convPdf)
     const estImage = EXTENSIONS_IMAGE_OCR.has(ext);
@@ -1185,18 +1209,19 @@ async function traiterUnFichier(fichier, avis = []) {
 
     const avecImages = images.length ? ` (+ ${images.length} ${motFichiers(images)}${images.length > 1 ? 's' : ''})` : '';
     mettreAJourLigne(id, {
-      icone:    estScan || vide ? '⚠️' : '✅',
-      statut:   estScan || vide ? 'warn' : 'ok',
+      icone:    estScan || vide || avisConv.length ? '⚠️' : '✅',
+      statut:   estScan || vide || avisConv.length ? 'warn' : 'ok',
       msg:     (estImage ? 'Image : lancez l\'OCR pour reconnaître son texte.'
               : vide ? 'PDF sans texte ni image : rien à convertir.'
               : toutScanne ? 'PDF scanné : aucun texte extractible. Lancez l\'OCR pour reconnaître le texte.'
               : mixte ? `Texte extrait. ${mixte[1]} ${mixte[1].startsWith('Pages') ? 'scannées : lancez l\'OCR pour les reconnaître.' : 'scannée : lancez l\'OCR pour la reconnaître.'}`
-              : `Converti → ${sortie.nomMd}${avecImages}`) + avis.map(a => ' ' + a).join(''),
+              : `Converti → ${sortie.nomMd}${avecImages}`) + [...avis, ...avisConv].map(a => ' ' + a).join(''),
       resultat,
       proposerOcr: estScan,
       cliquable: true,
     });
   } catch (err) {
+    if (gen !== generation) return;
     libererSortie(sortie);
     mettreAJourLigne(id, { icone: '❌', statut: 'err', msg: `Erreur : ${err.message}`, cliquable: false });
   }
@@ -1336,6 +1361,7 @@ function initUI(el) {
   btnVider.addEventListener('click', () => {
     journalListe.innerHTML = '';
     resultats = [];
+    generation++;
     nomsSortie.clear();
     dossiersImages.clear();
     journalSection.hidden = true;
