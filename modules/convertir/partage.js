@@ -68,6 +68,11 @@ function desescaperXml(s) {
 // espaces et caractères de contrôle dans le schéma (« java\tscript: »).
 const lienDangereux = href => /^(javascript|vbscript|data):/i.test(String(href || '').replace(/[\x00-\x20]/g, ''));
 
+// Texte brut (cellule CSV ou Excel, texte de diapositive, corps texte d'un courriel) recopié dans le Markdown :
+// « [ » « ] » « < » échappés, il ne peut former ni lien, ni image, ni lien automatique, ni définition de référence.
+// Une barre oblique inverse qui précède l'un d'eux (ou une autre barre) est doublée, sinon elle annulerait l'échappement.
+const echapperLiens = s => String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]/g, '\\$&');
+
 // Extension de fichier d'une image d'après son type MIME (image/jpeg → jpg)
 function extensionImage(type) {
   const sous = (String(type || '').split(';')[0].split('/')[1] || '').toLowerCase();
@@ -78,7 +83,7 @@ function extensionImage(type) {
 // Les convertisseurs renvoient soit du texte, soit { md, images } quand le document
 // contient des images (images : [{ chemin, type, data: ArrayBuffer }], chemin relatif
 // au fichier .md). Cette fonction ramène les deux cas à la seconde forme.
-const normaliserResultat = r => typeof r === 'string' ? { md: r, images: [] } : { md: r.md, images: r.images || [] };
+const normaliserResultat = r => typeof r === 'string' ? { md: r, images: [] } : { md: r.md, images: r.images || [], avis: r.avis || [] };
 
 // Conventions d'affichage des nombres et dates : comme Excel suit la langue du
 // système, on suit celle du navigateur (1 234,50 € et 15/03/2026 en français).
@@ -166,12 +171,12 @@ async function convTableur(ab, nom) {
   // cellHTML/cellFormula désactivés : seules les valeurs affichées nous
   // intéressent — moins de travail de parsing et de mémoire sur les gros classeurs.
   const wb    = XLSX.read(ab, { type: 'buffer', cellNF: true, cellHTML: false, cellFormula: false });
-  const blocs = [`# ${baseName(nom)}\n`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}\n`];
 
   for (const sheetName of wb.SheetNames) {
     const rows = lignesFeuille(wb.Sheets[sheetName]);
-    blocs.push(`\n## Feuille : ${sheetName}\n`);
-    blocs.push(rows.length ? construireTableMd(rows) : '_(feuille vide)_');
+    blocs.push(`\n## Feuille : ${echapperLiens(sheetName)}\n`);
+    blocs.push(rows.length ? construireTableMd(rows.map(r => r.map(echapperLiens))) : '_(feuille vide)_');
   }
   return blocs.join('\n') + '\n';
 }
@@ -182,8 +187,8 @@ async function convCsv(ab, nom) {
   const sep    = extOf(nom) === '.tsv' ? '\t' : '';
   const result = Papa.parse(texte, { delimiter: sep, skipEmptyLines: true, header: false });
   const rows   = result.data;
-  if (!rows.length) return `# ${baseName(nom)}\n\n_(fichier vide)_\n`;
-  return `# ${baseName(nom)}\n\n${construireTableMd(rows)}\n`;
+  if (!rows.length) return `# ${echapperLiens(baseName(nom))}\n\n_(fichier vide)_\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${construireTableMd(rows.map(r => r.map(echapperLiens)))}\n`;
 }
 
 // ---- PowerPoint (.pptx) ----
@@ -243,7 +248,7 @@ async function ordreDiapos(zip) {
 // <a:t(\s…)?> et non <a:t…> : ne pas confondre avec <a:tab/>, <a:tbl>, <a:tc>, <a:tr>.
 function texteParagraphePptx(p) {
   const runs = p.replace(/<a:br\b[^>]*\/>/g, '<a:t> </a:t>').match(/<a:t(?:\s[^>]*)?>[\s\S]*?<\/a:t>/g) || [];
-  return desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim();
+  return echapperLiens(desescaperXml(runs.map(r => r.replace(/<[^>]+>/g, '')).join('')).replace(/\s+/g, ' ').trim());
 }
 
 const paragraphesPptx = xml => xml.match(/<a:p[ >][\s\S]*?<\/a:p>/g) || [];
@@ -300,7 +305,7 @@ async function convPptx(ab, nom, ctx) {
 
   const images = [];
   const imageParMedia = new Map();   // une image réutilisée n'est extraite qu'une fois
-  const blocs = [`# ${baseName(nom)}`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}`];
 
   for (let i = 0; i < diapos.length; i++) {
     // mc:Fallback répète le contenu de mc:Choice pour les anciennes versions
@@ -403,8 +408,9 @@ function tousXml(n, nom, acc = []) {
 
 // Caractères qui seraient pris pour de la mise en forme Markdown : mêmes règles
 // que Turndown (utilisé pour Word et HTML), pour un rendu homogène.
+// « < » toujours (lien automatique <javascript:…>, HTML brut, schéma coupé entre deux nœuds) : « Nom \<a@b.fr> » s'affiche sans lien mailto.
 const ECHAPPEMENTS_MD = [[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
-  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/^>/g, '\\>'],
+  [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/</g, '\\<'], [/^>/g, '\\>'],
   [/_/g, '\\_'], [/^(\d+)\. /g, '$1\\. ']];
 const echapperMd = s => ECHAPPEMENTS_MD.reduce((t, [re, r]) => t.replace(re, r), s);
 
@@ -630,7 +636,7 @@ async function convOdp(ab, nom, ctx) {
   const pages = pres ? enfantsXml(pres, 'draw:page') : [];
   if (!pages.length) throw new Error('Aucune diapositive trouvée dans ce fichier ODP.');
   const IGNOREES = new Set(['page-number', 'footer', 'date-time', 'header']);
-  const blocs = [`# ${baseName(nom)}`];
+  const blocs = [`# ${echapperLiens(baseName(nom))}`];
 
   pages.forEach((page, i) => {
     let titre = null;
@@ -643,7 +649,7 @@ async function convOdp(ab, nom, ctx) {
       const boite = enfantsXml(forme, 'draw:text-box')[0];
       if (classe === 'title') {
         const t = texteXml(forme).replace(/\s+/g, ' ').trim();
-        if (t && titre === null) { titre = t; continue; }
+        if (t && titre === null) { titre = echapperLiens(t); continue; }
       }
       const table = premierXml(forme, 'table:table');
       if (table) { const t = tableauOdf(table, c); if (t) contenu.push(t); }
@@ -665,6 +671,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, echapperLiens, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();

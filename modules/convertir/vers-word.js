@@ -90,6 +90,7 @@
         case 'del': s += await enLigne(j.tokens, ctx, { ...f, s: true }); break;
         case 'codespan': s += run(j.text, { ...f, code: true }); break;
         case 'br': s += '<w:r><w:br/></w:r>'; break;
+        case 'html': s += MPDS.markdown.estSaut(j) ? '<w:r><w:br/></w:r>' : run(MPDS.markdown.texte(j), f); break;
         case 'link': {
           const href = MPDS.markdown.lienSur(j.href), contenu = await enLigne(j.tokens, ctx, href ? { ...f, lien: true } : f);
           s += href ? `<w:hyperlink r:id="${ctx.rel('hyperlink', href, true)}" w:history="1">${contenu}</w:hyperlink>` : contenu;

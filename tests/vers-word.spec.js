@@ -211,3 +211,48 @@ test('Notes de bas de page (produites par Convertir) : appels et textes gardés,
   await expect(mef).toContainText('[^1]: Ibid.');
   await expect(mef).toContainText('[^2]: Voir "Le Monde"');
 });
+
+// Retours à la ligne : <br> des cellules (Excel Alt+Entrée, CSV) et sauts simples (adresses, signatures)
+// doivent être de vrais sauts dans l'aperçu mis en forme, le PDF (même rendu) et le Word.
+test('cellule sur plusieurs lignes (<br>) : vrai saut dans l\'aperçu et le Word, autre HTML laissé en texte', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await traiterFichiers([Fab.texte('cell.csv', 'A,B\n"ligne 1\nligne 2",<b>gras</b>\n')]);
+    const md = resultats[0].md + '\n\nX<BR />Y <br  > Z\n';
+    const { fragment } = await MPDS.markdown.dom(md, []);
+    const zone = document.createElement('div'); zone.append(fragment);
+    const z = await JSZip.loadAsync(await MPDS.versWord.docx(md, []));
+    const doc = await z.file('word/document.xml').async('text');
+    return { md, brCellule: zone.querySelectorAll('td br').length, brTotal: zone.querySelectorAll('br').length, texte: zone.textContent,
+      wbr: (doc.match(/<w:br\/>/g) || []).length, brEchappe: doc.includes('&lt;br') };
+  });
+  expect(r.md).toContain('ligne 1<br>ligne 2');
+  expect(r.brCellule).toBe(1);
+  expect(r.brTotal).toBe(3);
+  expect(r.texte).not.toMatch(/<br/i);
+  expect(r.texte).toContain('<b>gras</b>');
+  expect(r.wbr).toBe(3);
+  expect(r.brEchappe).toBe(false);
+});
+
+test('saut de ligne simple : saut dans l\'aperçu, l\'impression PDF et le Word ; paragraphe ordinaire non haché', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await traiterFichiers([Fab.texte('src.html', '<p>Un texte écrit\n   sur deux lignes dans le source.</p>')]);
+    const ordinaire = resultats[0].md;
+    const md = 'Jean Dupont\n12 rue X\n75000 Paris\n\n' + ordinaire + '\n';
+    const { fragment } = await MPDS.markdown.dom(md, []);
+    const zone = document.createElement('div'); zone.append(fragment);
+    const fin = await MPDS.markdown.preparerImpression(md, [], 'essai');
+    const brImpression = document.querySelectorAll('#mpds-impression br').length;
+    fin();
+    const z = await JSZip.loadAsync(await MPDS.versWord.docx(md, []));
+    const doc = await z.file('word/document.xml').async('text');
+    return { ordinaire, brApercu: zone.querySelectorAll('br').length, brImpression, premier: zone.querySelector('p').innerHTML,
+      wbr: (doc.match(/<w:br\/>/g) || []).length, fusionne: doc.includes('Dupont 12') };
+  });
+  expect(r.ordinaire).toBe('Un texte écrit sur deux lignes dans le source.');
+  expect(r.premier).toBe('Jean Dupont<br>12 rue X<br>75000 Paris');
+  expect(r.brApercu).toBe(2);
+  expect(r.brImpression).toBe(2);
+  expect(r.wbr).toBe(2);
+  expect(r.fusionne).toBe(false);
+});
