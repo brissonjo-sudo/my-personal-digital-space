@@ -96,6 +96,8 @@
     message(texteMessage);
   }
 
+  const MODIFIE = 'Texte ou réglages modifiés pendant le calcul : relancez.';
+
   // Opération longue (worker) : boutons désactivés pendant le calcul ; l'erreur est affichée, jamais levée
   async function enWorker(bouton, travail) {
     bouton.disabled = true;
@@ -124,7 +126,9 @@
   }
 
   async function comparer() {
-    const ops = await O().executer('difference', [q.source.value, q.autre.value]);
+    const a = q.source.value, b = q.autre.value;
+    const ops = await O().executer('difference', [a, b]);
+    if (q.source.value !== a || q.autre.value !== b) { message('Texte modifié pendant la comparaison : relancez.', true); return; }   // la comparaison ne serait plus celle des textes affichés
     const ajouts = ops.filter(o => o[0] === '+').length, retraits = ops.filter(o => o[0] === '-').length;
     q.diff.replaceChildren(...ops.map(([op, s]) => op === '=' ? document.createTextNode(s) : el(op === '+' ? 'ins' : 'del', { textContent: s })));
     q.diff.hidden = false;
@@ -168,7 +172,10 @@
       });
     }
     $('remplacer').addEventListener('click', e => enWorker(e.currentTarget, async () => {
-      const r = await O().executer('remplacer', [q.source.value, $('motif').value, $('par').value, { regex: $('regex').checked, casse: $('casse').checked }]);
+      const entrees = () => [q.source.value, $('motif').value, $('par').value, $('regex').checked, $('casse').checked];
+      const avant = entrees();
+      const r = await O().executer('remplacer', [avant[0], avant[1], avant[2], { regex: avant[3], casse: avant[4] }]);
+      if (entrees().some((v, i) => v !== avant[i])) { message(MODIFIE, true); return; }   // texte ou réglage retouché pendant le calcul : résultat périmé
       if (!r.n) message('Aucune occurrence trouvée.'); else appliquer(r.texte, `${nombre.format(r.n)} remplacement(s).`);
     }));
     $('comparer').addEventListener('click', e => enWorker(e.currentTarget, comparer));

@@ -22,6 +22,40 @@
     };
   }
 
+  // Les trois traitements suivants remplacent des expressions régulières quadratiques sur de longues suites
+  // d'espaces ou de lignes vides (40 000 lignes : plusieurs secondes, page figée) ; même résultat, en temps linéaire.
+  const BLANC = /\s/;
+  const sansFinEspaces = s => {   // = s.replace(/[ \t]+$/, '')
+    let i = s.length;
+    while (i > 0 && (s[i - 1] === ' ' || s[i - 1] === '\t')) i--;
+    return s.slice(0, i);
+  };
+  const finVide = s => {   // = s.replace(/\n\s*$/, '\n') : le premier saut de ligne de la fin blanche, et tout ce qui suit, deviennent « \n »
+    let i = s.length;
+    while (i > 0 && BLANC.test(s[i - 1])) i--;
+    const j = s.indexOf('\n', i);
+    return j < 0 ? s : s.slice(0, j) + '\n';
+  };
+  // = bas.replace(/(^\s*|[.!?…]\s+|\n\s*)(\p{L})/gu, majuscule) : la première lettre qui suit une suite de blancs
+  // passe en majuscule au début du texte, après « . ! ? … » et un blanc, ou après un saut de ligne
+  const phrase = bas => {
+    const morceaux = [];
+    let i = 0, copie = 0;
+    while (i < bas.length) {
+      let j = i, saut = false;
+      while (j < bas.length && BLANC.test(bas[j])) { if (bas[j] === '\n') saut = true; j++; }
+      if (j === bas.length) break;
+      const c = String.fromCodePoint(bas.codePointAt(j));
+      if (/^\p{L}$/u.test(c) && (i === 0 || saut || (j > i && '.!?…'.includes(bas[i - 1])))) {
+        morceaux.push(bas.slice(copie, j), c.toLocaleUpperCase('fr'));
+        copie = j + c.length;
+      }
+      i = j + c.length;
+    }
+    morceaux.push(bas.slice(copie));
+    return morceaux.join('');
+  };
+
   // o = { lignes, espaces, vides, insecables } ; chaque option est indépendante
   const PUCE = /^\s*([-•*–]|\d+[.)])\s/;
   function nettoyer(t, o) {
@@ -37,13 +71,13 @@
           if (!cur || PUCE.test(l)) { sorties.push([l]); continue; }
           const k = cur.length - 1, prec = cur[k];
           if (/\p{L}-$/u.test(prec) && /^\s*\p{Ll}/u.test(l)) { cur[k] = prec.slice(0, -1); cur.push(l.trimStart()); }
-          else { cur[k] = prec.replace(/[ \t]+$/, ''); cur.push(' ' + l.trimStart()); }
+          else { cur[k] = sansFinEspaces(prec); cur.push(' ' + l.trimStart()); }
         }
         return sorties.map(c => c.join('')).join('\n');
       }).join('\n\n');
     }
     if (o.espaces) t = t.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/gm, '');
-    if (o.vides) t = t.replace(/\n[ \t]*(\n[ \t]*)+\n/g, '\n\n').replace(/^\s*\n/, '').replace(/\n\s*$/, '\n');
+    if (o.vides) t = finVide(t.replace(/\n[ \t]*(\n[ \t]*)+\n/g, '\n\n').replace(/^\s*\n/, ''));
     if (o.insecables) {
       // Seulement les espaces déjà présentes : « 10:30 » et « https:// » restent intacts
       t = t.replace(/ ([;!?])/g, FINE + '$1').replace(/ ([:»])/g, INSECABLE + '$1').replace(/« /g, '«' + INSECABLE);
@@ -56,7 +90,7 @@
     if (mode === 'majuscules') return t.toLocaleUpperCase('fr');
     if (mode === 'minuscules') return bas;
     const maj = (m, avant, l) => avant + l.toLocaleUpperCase('fr');
-    if (mode === 'phrase') return bas.replace(/(^\s*|[.!?…]\s+|\n\s*)(\p{L})/gu, maj);
+    if (mode === 'phrase') return phrase(bas);
     return bas.replace(/(^|[\s\-'’«"(\[/])(\p{L})/gu, maj);   // titre : chaque mot
   }
 

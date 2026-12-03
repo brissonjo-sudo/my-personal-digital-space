@@ -3,7 +3,7 @@
 // EXIF (position GPS, appareil, dates), XMP, IPTC, commentaires, images ou vidéo cachées après la fin.
 // Seule l'orientation EXIF est conservée (EXIF minimal réécrit), pour qu'une photo reste droite.
 // Structure inattendue : refus (erreur name 'Image'), jamais de fichier tronqué en silence.
-// Publie MPDS.imgMeta.{ format(octets), nettoyer(octets, format) }.
+// Publie MPDS.imgMeta.{ format(octets), nettoyer(octets, format), animee(octets, format) }.
 (() => {
   'use strict';
   const echec = texte => Object.assign(new Error(texte), { name: 'Image' });
@@ -35,10 +35,10 @@
 
   // ---- JPEG ----
   // Segments gardés : tables et trames (C0-CF : SOF, DHT, DAC), DQT, DNL, DRI, DHP, EXP, balayages ;
-  // parmi les APPn, seulement JFIF (APP0), profil de couleur ICC (APP2) et Adobe (APP14, couleurs CMJN).
+  // parmi les APPn, seulement JFIF (APP0) et Adobe (APP14, couleurs CMJN) réduits à leur en-tête fixe (vignette et
+  // octets ajoutés derrière retirés), et le profil de couleur ICC (APP2) tel quel.
   const technique = m => (m >= 0xC0 && m <= 0xCF) || (m >= 0xDB && m <= 0xDF);
-  const appGarde = (m, d) => (m === 0xE0 && commence(d, 'JFIF\0')) || (m === 0xE2 && commence(d, 'ICC_PROFILE\0'))
-    || (m === 0xEE && commence(d, 'Adobe'));
+  const appGarde = (m, d) => m === 0xE2 && commence(d, 'ICC_PROFILE\0');
   function nomSegment(m, d) {
     if (m === 0xFE) return 'commentaire';
     if (m === 0xE1) return commence(d, 'Exif\0') ? 'EXIF' : commence(d, 'http://ns.adobe.com/') ? 'XMP' : 'APP1';
@@ -50,8 +50,7 @@
   }
 
   // EXIF : orientation (0x0112) et présence d'une position GPS (0x8825) dans le premier répertoire
-  function lireExif(d, info) {
-    const t = d.subarray(6);   // après « Exif\0\0 » : en-tête TIFF
+  function lireExif(t, info) {   // t : en-tête TIFF (JPEG : après « Exif\0\0 » ; PNG : contenu du bloc eXIf)
     if (t.length < 8) return;
     const le = t[0] === 0x49 && t[1] === 0x49;
     if (!le && !(t[0] === 0x4D && t[1] === 0x4D)) return;
@@ -63,7 +62,9 @@
       const e = ifd + 2 + 12 * k;
       if (e + 12 > t.length) break;
       const tag = u16(e);
-      if (tag === 0x0112) { const v = u16(e + 8); if (v >= 1 && v <= 8) info.orientation = v; }
+      if (tag === 0x0112 && !info.vu) {   // la PREMIÈRE entrée compte (le navigateur ignore les suivantes) ; la lecture continue pour le GPS
+        const v = u16(e + 8); if (v >= 1 && v <= 8) { info.orientation = v; info.vu = true; }   // une valeur invalide ne compte pas
+      }
       if (tag === 0x8825) info.gps = true;
     }
   }
@@ -93,9 +94,19 @@
         p = q;
         continue;
       }
-      if (technique(m) || appGarde(m, d)) garde.push(o.subarray(p, fin));
+      if ((m === 0xE0 && commence(d, 'JFIF\0')) || (m === 0xEE && commence(d, 'Adobe'))) {
+        // en-tête fixe : JFIF 14 octets (vignette 0 × 0), Adobe 12 octets ; le reste (vignette, texte) est retiré
+        const jfif = m === 0xE0, n = jfif ? 14 : 12;
+        const court = d.length < n ? null : new Uint8Array(4 + n);   // segment trop court : facultatif, retiré (pas de refus)
+        if (court) {
+          court.set([0xFF, m, 0, n + 2]); court.set(d.subarray(0, n), 4);
+          if (jfif) court.fill(0, 16, 18);   // largeur et hauteur de la vignette
+          garde.push(court);
+        }
+        if (!court || d.length > n || (jfif && (d[12] || d[13]))) retires.add(jfif ? 'vignette ou données ajoutées (JFIF)' : 'données ajoutées (Adobe)');
+      } else if (technique(m) || appGarde(m, d)) garde.push(o.subarray(p, fin));
       else if ((m >= 0xE0 && m <= 0xEF) || m === 0xFE) {
-        if (m === 0xE1 && commence(d, 'Exif\0')) lireExif(d, info);
+        if (m === 0xE1 && commence(d, 'Exif\0') && !info.app1) { info.app1 = true; lireExif(d.subarray(6), info); }   // seul le premier APP1 Exif compte
         retires.add(nomSegment(m, d));
       } else throw illisible();
       p = fin;
@@ -117,26 +128,50 @@
     iTXt: 'texte ou XMP', eXIf: 'EXIF', tIME: 'date de modification' };
 
   function png(o) {
-    const garde = [o.subarray(0, 8)], retires = new Set();
+    const garde = [o.subarray(0, 8)], retires = new Set(), info = { orientation: 1, gps: false };
     const illisible = () => echec('Structure PNG inattendue : image non modifiée.');
-    let p = 8, premier = true;
+    let p = 8, premier = true, avantIdat = true, exifVu = false;
     for (;;) {
       if (p + 12 > o.length) throw illisible();   // pas de bloc IEND : fichier tronqué
       const n = ((o[p] << 24) | (o[p + 1] << 16) | (o[p + 2] << 8) | o[p + 3]) >>> 0, type = ascii(o, p + 4, 4);
       const fin = p + 12 + n;
       if (!/^[A-Za-z]{4}$/.test(type) || fin > o.length || (premier && type !== 'IHDR')) throw illisible();
       premier = false;
+      if (type === 'IDAT') avantIdat = false;
+      if (type === 'eXIf' && avantIdat && !exifVu) { exifVu = true; lireExif(o.subarray(p + 8, p + 8 + n), info); }   // seul le premier eXIf, avant IDAT, est appliqué
       if (GARDES.has(type)) garde.push(o.subarray(p, fin));
       else if (o[p + 4] & 0x20) retires.add(NOMS_PNG[type] || 'bloc ' + type);   // bloc auxiliaire (minuscule)
       else throw echec('Bloc PNG indispensable inconnu (' + type + ') : image non modifiée.');
       p = fin;
       if (type === 'IEND') { if (p < o.length) retires.add(APRES_FIN); break; }
     }
-    return { octets: assembler(garde), type: 'image/png', retires: [...retires], orientation: 1, gps: false };
+    // Le navigateur applique l'orientation de l'eXIf (pas celle d'un EXIF réécrit à la main : le PNG n'en garde aucun) :
+    // retirer le bloc redresserait ou renverserait l'image. Réencodage par l'appelant, orientation appliquée.
+    if (info.orientation !== 1) return null;
+    return { octets: assembler(garde), type: 'image/png', retires: [...retires], orientation: 1, gps: info.gps };
   }
 
-  // null : format sans retrait sans perte (WebP, GIF, BMP, AVIF) → réencodage par l'appelant
+  // Image animée : APNG (bloc acTL avant les données) ou WebP animé (drapeau d'animation de VP8X, ou bloc ANIM)
+  function animee(o, f = format(o)) {
+    if (f === 'png') {
+      for (let p = 8; p + 12 <= o.length;) {
+        const t = ascii(o, p + 4, 4);
+        if (t === 'acTL') return true;
+        if (t === 'IDAT' || t === 'IEND') return false;
+        p += 12 + (((o[p] << 24) | (o[p + 1] << 16) | (o[p + 2] << 8) | o[p + 3]) >>> 0);
+      }
+    } else if (f === 'webp') {
+      for (let p = 12; p + 8 <= o.length;) {
+        const t = ascii(o, p, 4), n = (o[p + 4] | (o[p + 5] << 8) | (o[p + 6] << 16) | (o[p + 7] << 24)) >>> 0;
+        if (t === 'ANIM' || (t === 'VP8X' && (o[p + 8] & 2))) return true;
+        p += 8 + n + (n & 1);
+      }
+    }
+    return false;
+  }
+
+  // null : format sans retrait sans perte (WebP, GIF, BMP, AVIF, PNG tourné par son eXIf) → réencodage par l'appelant
   const nettoyer = (o, f = format(o)) => f === 'jpeg' ? jpeg(o) : f === 'png' ? png(o) : null;
 
-  MPDS.imgMeta = { format, nettoyer };
+  MPDS.imgMeta = { format, nettoyer, animee };
 })();

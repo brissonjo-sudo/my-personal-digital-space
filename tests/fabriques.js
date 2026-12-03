@@ -308,8 +308,45 @@
     return Object.assign(new File([fichier], nom, { type: 'image/png' }), { attendu });
   }
 
+  // PNG 4 × 2 (gauche rouge, droite bleue) avec un bloc eXIf n'ayant que l'orientation
+  async function pngExif(nom, orientation) {
+    const base = await photoCanvas(4, 2, 'image/png');
+    const tiff = [0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0];
+    return new File([coller(base.subarray(0, 33), blocPng('eXIf', tiff), base.subarray(33))], nom, { type: 'image/png' });
+  }
+  // APNG de 2 images (acTL, fcTL, IDAT, fcTL, fdAT) et WebP animé d'une image (VP8X + ANIM + ANMF), faits à partir du canvas
+  async function animees() {
+    const u32 = (...v) => v.flatMap(n => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
+    const png = await photoCanvas(4, 2, 'image/png');
+    const idat = png.subarray(33, 33 + 12 + ((png[33] << 24) | (png[34] << 16) | (png[35] << 8) | png[36]));
+    const fctl = n => blocPng('fcTL', [...u32(n, 4, 2, 0, 0), 0, 1, 0, 10, 0, 0]);
+    const apng = coller(png.subarray(0, 33), blocPng('acTL', u32(2, 0)), fctl(0), idat, fctl(1),
+      blocPng('fdAT', [...u32(2), ...idat.subarray(8, idat.length - 4)]), png.subarray(png.length - 12));
+    const webp = await photoCanvas(4, 2, 'image/webp');
+    const le = (n, k) => Array.from({ length: k }, (_, i) => (n >>> (8 * i)) & 255);
+    let image = webp.subarray(12);   // le WebP du navigateur peut commencer par VP8X (profil) : on ne garde que l'image
+    for (let p = 12; p + 8 <= webp.length; p += 8 + (webp[p + 4] | (webp[p + 5] << 8) | (webp[p + 6] << 16)) + (webp[p + 4] & 1)) {
+      if (/^VP8[ L]$/.test(String.fromCharCode(...webp.subarray(p, p + 4)))) { image = webp.subarray(p); break; }
+    }
+    const bloc = (type, d) => [...octetsDe(type), ...le(d.length, 4), ...d, ...(d.length & 1 ? [0] : [])];
+    const corps = [...octetsDe('WEBP'), ...bloc('VP8X', [0x02, 0, 0, 0, ...le(3, 3), ...le(1, 3)]), ...bloc('ANIM', [0, 0, 0, 0, 0, 0]),
+      ...bloc('ANMF', [...le(0, 3), ...le(0, 3), ...le(3, 3), ...le(1, 3), ...le(100, 3), 0, ...image])];
+    // APNG à image par défaut hors animation : IDAT (couverture) AVANT le premier fcTL
+    const apngCouverture = coller(png.subarray(0, 33), blocPng('acTL', u32(1, 0)), idat, fctl(0),
+      blocPng('fdAT', [...u32(1), ...idat.subarray(8, idat.length - 4)]), png.subarray(png.length - 12));
+    return { apng, apngCouverture, anime: coller(octetsDe('RIFF'), le(corps.length, 4), corps), webpFixe: webp };
+  }
+
+  // PNG 4 × 2 avec un bloc eXIf par argument ; chaque eXIf est une liste d'entrées [étiquette, valeur] (0x0112 : orientation, 0x8825 : GPS)
+  async function pngExifs(nom, ...exifs) {
+    const base = await photoCanvas(4, 2, 'image/png');
+    const tiff = entrees => [0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, entrees.length,
+      ...entrees.flatMap(([e, v]) => [e >> 8, e & 255, 0, e === 0x0112 ? 3 : 4, 0, 0, 0, 1, ...(e === 0x0112 ? [0, v, 0, 0] : [0, 0, 0, v])]), 0, 0, 0, 0];
+    return new File([coller(base.subarray(0, 33), ...exifs.map(x => blocPng('eXIf', tiff(x))), base.subarray(33))], nom, { type: 'image/png' });
+  }
+
   window.Fab = {
-    PNG_B64, texte, pdf, pdfScanne, imageTexte, classeur, jpegAvecMeta, pngAvecMeta, blocPng, segmentJpeg,
+    PNG_B64, texte, pdf, pdfScanne, imageTexte, classeur, jpegAvecMeta, pngAvecMeta, pngExif, pngExifs, animees, blocPng, segmentJpeg,
     docx, docxPara, docxImage,
     pptx, pptxTitre, pptxCorps, pptxZone, pptxTableau, pptxImage,
     odt, odp,

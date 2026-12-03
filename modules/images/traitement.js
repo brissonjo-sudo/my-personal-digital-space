@@ -38,6 +38,7 @@
   async function encoder(bmp, w, h, type, qualite) {
     const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
     const ctx = c.getContext('2d');
+    if (!ctx) throw echec('Encodage impossible : image trop grande pour ce navigateur.');   // canvas refusé (iOS, très grande image)
     if (type === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); }   // JPEG sans transparence : fond blanc, pas noir
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bmp, 0, 0, w, h);
@@ -92,6 +93,8 @@
         const n = await sansPerte();
         if (n) return { blob: n.blob, nom: nomSortie(fichier.name, 'sans métadonnées', EXT[n.blob.type]), w: bmp.width, h: bmp.height, retires: n.retires, avis: n.avis };
         avis.push(fmt === 'heic' ? 'HEIC : retrait sans perte impossible, photo réencodée en JPEG (qualité 92), sans aucune métadonnée.'
+          : fmt === 'png'   // seul un PNG tourné par son eXIf n'a pas de retrait sans perte (metadonnees.js)
+            ? 'PNG orienté par son EXIF : retrait sans perte impossible, image réencodée en PNG avec l\'orientation appliquée, sans aucune métadonnée.'
           : 'Retrait sans perte impossible pour ce format : image réencodée en PNG, sans aucune métadonnée.');
       }
       const type = reglages.mode === 'meta' ? repli : FORMATS[reglages.format] || FORMATS[fmt] || repli;
@@ -100,10 +103,11 @@
       let suffixe = reglages.mode === 'meta' ? 'sans métadonnées' : 'optimisée', retires = ['toutes les métadonnées (réencodage)'];
       // Même taille, même format, et pourtant plus lourd que l'original nettoyé (comparé SANS ses métadonnées :
       // une vidéo cachée gonflerait l'original) : l'original sans ses métadonnées vaut mieux
+      let original = false;   // l'original nettoyé remplace le réencodage : un APNG garde son animation
       if (w === bmp.width && h === bmp.height && FORMATS[fmt] === type) {
         const n = await sansPerte().catch(() => null);   // structure inattendue : le réencodage reste
         if (n && blob.size >= n.blob.size) {
-          ({ blob, retires } = n); suffixe = 'sans métadonnées';
+          ({ blob, retires } = n); suffixe = 'sans métadonnées'; original = true;
           avis.push('Le réencodage aurait alourdi l\'image : l\'original est gardé, sans ses métadonnées.', ...n.avis);
         }
       }
@@ -117,7 +121,8 @@
             ? 'Plus lourd que l\'original : le PNG convient aux captures d\'écran et aux logos ; pour une photo, choisissez JPEG ou WebP.'
             : 'Le résultat est plus lourd que l\'original : baissez la qualité ou la taille.');
       }
-      if (fmt === 'gif') avis.push('GIF : seule la première image est gardée (pas d\'animation).');
+      if (fmt === 'gif') avis.push('GIF : une éventuelle animation est supprimée, une seule image fixe est conservée.');   // pas de détection : les octets 0x2C reviennent dans les données LZW
+      else if (!original && MPDS.imgMeta.animee(octets, fmt)) avis.push('Image animée : l\'animation est supprimée, une seule image fixe est conservée.');   // l'image fixe peut être une couverture distincte de l'animation (APNG)
       return { blob, nom: nomSortie(fichier.name, suffixe, EXT[type]), w, h, retires, avis };
     } finally { bmp.close(); }
   }
