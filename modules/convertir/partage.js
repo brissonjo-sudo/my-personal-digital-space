@@ -63,10 +63,44 @@ function desescaperXml(s) {
     .replace(/&amp;/g,  '&');
 }
 
-// Cible exécutable (javascript:, vbscript:, data:) : le .md peut être ouvert dans
-// un éditeur (Obsidian…) où un clic l'exécuterait. Comme le navigateur, on ignore
-// espaces et caractères de contrôle dans le schéma (« java\tscript: »).
-const lienDangereux = href => /^(javascript|vbscript|data):/i.test(String(href || '').replace(/[\x00-\x20]/g, ''));
+// Liste blanche des cibles de lien ou d'image écrites dans le Markdown : http, https, mailto, ou une cible
+// relative qui reste dans le dossier (« #ancre », « images/a.png »). Le .md peut être ouvert dans un éditeur
+// (Obsidian…) : tout autre schéma (javascript:, obsidian:, file:, ms-msdt:…) ou chemin sortant est refusé.
+// La cible est jugée comme la lira un lecteur : entités HTML, puis %XX, puis espaces et caractères de contrôle ôtés.
+// Pure (sans DOM) : tourne aussi dans le worker, d'où une table d'entités nommées limitée à celles qui comptent ;
+// toute autre entité nommée avant la fin du schéma rend la cible suspecte.
+const ENTITES_CIBLE = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n', sol: '/', bsol: '\\',
+                        lpar: '(', rpar: ')', nbsp: '\u00a0', period: '.', num: '#', percnt: '%', excl: '!', quest: '?' };
+function decoderCible(h) {
+  let s = String(h ?? '');
+  for (let i = 0; i < 4; i++) {   // plusieurs tours : « &amp;#58; », « %253A »
+    const avant = s;
+    s = s.replace(/&#x([0-9a-f]+);?|&#(\d+);?/gi, (_, x, d) => { const n = x ? parseInt(x, 16) : Number(d); return n <= 0x10FFFF ? String.fromCodePoint(n) : '\uFFFD'; })
+         .replace(/&([a-z]+);/gi, (m, n) => ENTITES_CIBLE[n.toLowerCase()] ?? m)
+         .replace(/%([0-9a-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
+    if (s === avant) break;
+  }
+  return s.replace(/[\x00-\x20\x7f-\x9f\u00a0\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u2064\u3000\ufeff]/g, '');
+}
+function cibleSure(href) {
+  const s = decoderCible(href);
+  if (!s || s.includes('\\')) return false;
+  if (/&[a-z][a-z0-9]*;/i.test(s.split(/[/?#]/)[0])) return false;   // entité inconnue avant la fin du schéma
+  const schema = s.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schema) return /^(https?|mailto)$/i.test(schema[1]);
+  return !s.startsWith('/') && !s.split(/[/?#]/)[0].includes(':') && !s.split(/[?#]/)[0].split('/').includes('..');
+}
+const lienDangereux = h => !cibleSure(h);
+
+// Cible écrite dans « ](…) » : espaces, parenthèses, chevrons, guillemets et barres obliques inverses en %XX,
+// et « & » devant ce qui ressemblerait à une entité (« &colon; », « &#58; »), que Markdown décoderait.
+const cibleMd = h => String(h ?? '').replace(/[\s\x00-\x1f\x7f()<>"\\]|&(?=#|[a-z0-9]+;)/gi,
+  c => c === '&' ? '%26' : c.charCodeAt(0) < 128 ? '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0') : encodeURIComponent(c));
+
+// Texte alternatif (image) ou titre (lien) recopié d'un fichier : une seule ligne, toutes les barres obliques inverses
+// doublées (même la dernière, qui échapperait « ] »), « [ » « ] » « < » échappés : ni lien, ni lien automatique.
+const echapperAlt = s => String(s ?? '').replace(/\s*[\r\n]+\s*/g, ' ').replace(/\\/g, '\\\\').replace(/[[\]<]/g, '\\$&').trim();
+const echapperTitre = s => echapperAlt(s).replace(/"/g, '\\"');
 
 // Texte brut (cellule CSV ou Excel, texte de diapositive, corps texte d'un courriel) recopié dans le Markdown :
 // « [ » « ] » « < » échappés, il ne peut former ni lien, ni image, ni lien automatique, ni définition de référence.
@@ -291,6 +325,9 @@ function tableauPptx(xml) {
 const TYPES_IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
                       svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf' };
 
+// Extension d'une image d'après son NOM d'entrée d'archive (libre : « img.png)[x](…) ») : seulement celles de la table, sinon « bin »
+const extensionSure = nom => { const e = (String(nom).split('.').pop() || '').toLowerCase(); return TYPES_IMAGE[e] ? e : 'bin'; };
+
 // .pptx → Markdown (JSZip + parsing XML)
 async function convPptx(ab, nom, ctx) {
   const zip = await JSZip.loadAsync(ab);
@@ -331,14 +368,14 @@ async function convPptx(ab, nom, ctx) {
         const media = rel && zip.file(rel.cible);
         if (!media) continue;
         if (!imageParMedia.has(rel.cible)) {
-          const ext = (rel.cible.split('.').pop() || 'bin').toLowerCase();
+          const ext = extensionSure(rel.cible);
           const img = { chemin: `${ctx.dossierImages}/image${images.length + 1}.${ext}`, type: TYPES_IMAGE[ext] || '',
                         data: await media.async('arraybuffer') };
           images.push(img);
           imageParMedia.set(rel.cible, img.chemin);
         }
         const descr = attributXml((forme.match(/<p:cNvPr\b[^>]*>/) || [''])[0], 'descr') || '';
-        contenu.push(`![${descr.replace(/[[\]]/g, '')}](${imageParMedia.get(rel.cible)})`);
+        contenu.push(`![${echapperAlt(descr)}](${imageParMedia.get(rel.cible)})`);
       }
     }
 
@@ -478,12 +515,12 @@ function imageOdf(cadre, c) {
   if (!img) return '';
   const href  = img.attrs['xlink:href'] || '';
   const titre = premierXml(cadre, 'svg:title') || premierXml(cadre, 'svg:desc');
-  const alt   = (titre ? texteXml(titre) : '').replace(/[[\]\s]+/g, ' ').trim();
-  if (/^[a-z]+:/i.test(href)) return lienDangereux(href) ? '' : `![${alt}](${href})`;
+  const alt   = echapperAlt(titre ? texteXml(titre) : '');
+  if (/^[a-z]+:/i.test(href)) return cibleSure(href) ? `![${alt}](${cibleMd(href)})` : '';
   const data = c.donneesImages.get(href);
   if (!data) return '';
   if (!c.imageParChemin.has(href)) {
-    const ext = (href.split('.').pop() || 'bin').toLowerCase();
+    const ext = extensionSure(href);
     const chemin = `${c.dossierImages}/image${c.images.length + 1}.${ext}`;
     c.images.push({ chemin, type: TYPES_IMAGE[ext] || '', data });
     c.imageParChemin.set(href, chemin);
@@ -509,7 +546,7 @@ function enLigneOdf(n, c) {
       case 'text:span':       return encadrerMd(enLigneOdf(e, c), c.styles.get(e.attrs['text:style-name']));
       case 'text:a': {
         const t = enLigneOdf(e, c), href = e.attrs['xlink:href'];
-        return href && t.trim() && !lienDangereux(href) ? `[${t}](${href.replace(/[\s()]/g, encodeURIComponent)})` : t;
+        return href && t.trim() && cibleSure(href) ? `[${t}](${cibleMd(href)})` : t;
       }
       case 'text:note': {   // note de bas de page → note Markdown [^n]
         const corps = premierXml(e, 'text:note-body');
@@ -671,6 +708,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, lienDangereux, echapperLiens, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, cibleSure, cibleMd, echapperAlt, echapperTitre, lienDangereux, echapperLiens, extensionSure, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();
