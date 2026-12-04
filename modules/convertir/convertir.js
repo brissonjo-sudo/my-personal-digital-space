@@ -116,13 +116,25 @@ function creerTurndown() {
   // titre Markdown tient sur une ligne, sinon la suite devient un simple paragraphe
   // « < » échappé aussi dans le texte : <javascript:…> serait un lien automatique, <a href=…> du HTML brut
   const echapperTd = td.escape.bind(td);
-  td.escape = s => echapperTd(s).replace(/</g, '\\<');
+  td.escape = s => echapperFtp(echapperTd(s).replace(/</g, '\\<'));
   td.addRule('titre', {
     filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     replacement: (contenu, n) => {
       const t = contenu.replace(/\s+/g, ' ').trim();
       return t ? `\n\n${'#'.repeat(Number(n.nodeName[1]))} ${t}\n\n` : '';
     },
+  });
+
+  // Liens et images : cible en liste blanche (cibleSure) écrite par cibleMd, texte alternatif et titre échappés
+  // (partage.js). Cible refusée : le lien garde son texte, l'image disparaît. Turndown recopiait ces champs tels quels.
+  const titreMd = n => n.getAttribute('title') ? ` "${echapperTitre(n.getAttribute('title'))}"` : '';
+  td.addRule('lien', {
+    filter: n => n.nodeName === 'A' && n.getAttribute('href'),
+    replacement: (contenu, n) => cibleSure(n.getAttribute('href')) ? `[${contenu}](${cibleMd(n.getAttribute('href'))}${titreMd(n)})` : contenu,
+  });
+  td.addRule('image', {
+    filter: 'img',
+    replacement: (_, n) => cibleSure(n.getAttribute('src')) ? `![${echapperAlt(n.getAttribute('alt'))}](${cibleMd(n.getAttribute('src'))}${titreMd(n)})` : '',
   });
 
   td.addRule('tableInterne', { filter: ['thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption'], replacement: () => '' });
@@ -178,14 +190,6 @@ function grilleTableau(table, texte) {
   return grille.map(l => Array.from({ length: l.length }, (_, i) => l[i] ?? ''));
 }
 
-// Retire les cibles exécutables (voir lienDangereux) : un lien garde son texte,
-// une image son texte alternatif.
-function neutraliserLiens(doc) {
-  for (const el of doc.querySelectorAll('[href], [src]')) {
-    for (const attr of ['href', 'src']) if (lienDangereux(el.getAttribute(attr))) el.removeAttribute(attr);
-  }
-}
-
 // Lien sans adresse (relation sans « Target », produite par certains générateurs de .docx) : Word l'ignore,
 // mais mammoth (1.6 à 1.13 au moins) plante en écrivant href. Le lien est retiré, son texte gardé ;
 // tout le document est parcouru, notes de bas de page et commentaires compris.
@@ -221,7 +225,6 @@ async function convDocx(ab, nom, ctx) {
 // notes Markdown natives ([^1] … [^1]: texte), comme pour les fichiers .odt.
 function notesWordEnMarkdown(html, td) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  neutraliserLiens(doc);
   const numeros = new Map();   // id de la note → numéro d'affichage
   for (const a of doc.querySelectorAll('a[href^="#footnote-"], a[href^="#endnote-"]')) {
     const id = a.getAttribute('href').slice(1);
@@ -359,9 +362,10 @@ function blocsPage(p, corps, niveaux, interligne) {
   let bloc = null;   // { type: 'titre'|'para'|'liste', texte|items, derniere, niveau, xItem }
   const fermer = () => {
     if (!bloc) return;
-    if (bloc.type === 'titre') blocs.push('#'.repeat(bloc.niveau) + ' ' + bloc.texte);
-    else if (bloc.type === 'liste') blocs.push(bloc.items.join('\n'));
-    else blocs.push(bloc.texte);
+    // Texte du PDF ou de l'OCR : échappé, il ne peut former ni lien ni image
+    if (bloc.type === 'titre') blocs.push('#'.repeat(bloc.niveau) + ' ' + echapperLiens(bloc.texte));
+    else if (bloc.type === 'liste') blocs.push(echapperLiens(bloc.items.join('\n')));
+    else blocs.push(echapperLiens(bloc.texte));
     bloc = null;
   };
 
@@ -706,7 +710,7 @@ const convImage = async (ab, nom) =>
 // .txt → Markdown
 async function convTxt(ab, nom) {
   const texte = detecterEtDecoder(ab);
-  return `# ${echapperLiens(baseName(nom))}\n\n${texte.trim()}\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${echapperLiens(texte.trim())}\n`;
 }
 
 // .md → Markdown tel quel (pour l'exporter en Word ou en PDF)
@@ -733,7 +737,6 @@ async function convHtml(ab, nom, ctx) {
       img.remove();   // data: illisible → on l'omet plutôt que de recopier un bloc base64
     }
   }
-  neutraliserLiens(doc);
   return { md: creerTurndown().turndown(doc.body.innerHTML), images };
 }
 
@@ -868,7 +871,10 @@ async function convEml(ab, nom, ctx) {
     // l'ouverture de la note et préviendrait l'expéditeur. Texte alternatif gardé.
     const doc = new DOMParser().parseFromString(html, 'text/html');
     doc.querySelectorAll('img[src]').forEach(img => {
-      if (/^\s*(https?:)?\/\//i.test(img.getAttribute('src'))) img.replaceWith(img.getAttribute('alt') || '');
+      const src = img.getAttribute('src');
+      let distante = /^[\s\x00-\x20]*[\\/]{2}/.test(src);   // « // » et « \\ » : réseau
+      try { distante = distante || /^https?:$/.test(new URL(src, 'x:/').protocol); } catch { /* illisible : cibleSure tranchera */ }   // « https:hote » compris
+      if (distante) img.replaceWith(img.getAttribute('alt') || '');
     });
     const r = await convHtml(new TextEncoder().encode(doc.documentElement.outerHTML).buffer, nom, ctx);
     corps = r.md.trim();
@@ -940,7 +946,7 @@ async function convEpub(ab, nom, ctx) {
       const f = zip.file(cible);
       if (!f) { img.remove(); continue; }
       if (!imageParChemin.has(cible)) {
-        const ext = (cible.split('.').pop() || 'bin').toLowerCase();
+        const ext = extensionSure(cible);
         const c = `${ctx.dossierImages}/image${images.length + 1}.${ext}`;
         images.push({ chemin: c, type: TYPES_IMAGE[ext] || '', data: await f.async('arraybuffer') });
         imageParChemin.set(cible, c);
@@ -951,7 +957,6 @@ async function convEpub(ab, nom, ctx) {
     for (const a of doc.querySelectorAll('a[href]')) {
       if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href'))) a.removeAttribute('href');
     }
-    neutraliserLiens(doc);
     const md = td.turndown(doc.body.innerHTML).trim();
     if (md) chapitres.push(md);
   }
