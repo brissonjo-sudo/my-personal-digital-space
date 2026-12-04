@@ -652,3 +652,27 @@ test('B2 (schéma) : non-régression, image partagée avec son /SMask, /DecodePa
   });
   for (const m of ['ext', 'cav']) expect([m, r[m]]).toEqual([m, ['MASQUE_PARTAGE', 'GLOBALS_JBIG2', 'IMAGE_A']]);
 });
+
+test('AP : l\'apparence affichée d\'une annotation gardée, partagée avec une page retirée ou orpheline, reste (tampon rouge) ; un état non affiché détourné est retiré', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const v of ['apPartagee', 'apPropre', 'orpheline', 'etatAffiche']) {
+      const { d, ctx, N, p1, p2 } = await V.base();
+      const forme = (c = '1 0 0 rg 0 0 40 40 re f') => ctx.register(ctx.flateStream(c, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 40, 40] }));
+      const ap = forme(), ap2 = v === 'apPropre' ? forme() : ap, off = forme('S_AP_OFF');
+      const a1 = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [100, 100, 140, 140], AP: v === 'etatAffiche' ? { N: { On: ap, Off: off } } : { N: ap }, AS: 'On', P: p1.ref }));
+      p1.node.set(N('Annots'), ctx.obj([a1]));
+      p2.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [100, 100, 140, 140], AP: { N: ap2 }, P: p2.ref }))]));
+      if (v === 'etatAffiche') { p2.node.set(N('Resources'), ctx.obj({ XObject: { Fo: off } })); p2.node.set(N('Contents'), ctx.register(ctx.flateStream('/Fo Do'))); }   // l'état /Off est un formulaire de la page 2
+      if (v === 'orpheline') ctx.register(ctx.obj({ Type: 'Page', Parent: d.catalog.get(N('Pages')), MediaBox: [0, 0, 200, 200], Contents: p1.node.get(N('Contents')), Resources: p1.node.get(N('Resources')), Annots: [a1] }));
+      const src = await V.source(d), pt = [[120, 80]], res = {};
+      for (const [m, pages] of [['enr', [V.p(src, 0), V.p(src, 1)]], ['ext', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]]]) {
+        const e = await V.exp(pages);
+        res[m] = e.erreur ? 'REFUS' : { px: (await V.pixels(e.o, 1, pt))[0], off: V.restes(await V.fuites(e.o, ['S_AP_OFF'])).length };
+      }
+      out[v] = res;
+    }
+    return out;
+  });
+  for (const [v, x] of Object.entries(r)) for (const m of ['enr', 'ext', 'cav']) expect([v, m, x[m]]).toEqual([v, m, { px: [255, 0, 0], off: v === 'etatAffiche' && m === 'enr' ? 1 : 0 }]);   // enregistrer : la page 2 est gardée et dessine l'état /Off
+});

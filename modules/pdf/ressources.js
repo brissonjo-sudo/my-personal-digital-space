@@ -336,7 +336,9 @@
       const an = add(pg.get(N('Annots')));
       if (an instanceof PDFArray) for (const a of an.asArray()) {
         const d = add(a), ap = d instanceof PDFDict && add(d.get(N('AP'))), lire = v => (v instanceof PDFRef ? ctx.lookup(v) : v);
-        // les apparences elles-mêmes ne sont pas notées (une clé d'état pourrait les détourner) ; leurs ressources, si
+        // seule l'apparence affichée (/N, ou /N[/AS]) est notée : les autres états pourraient être détournés ; les ressources de tous, si
+        const n = ap instanceof PDFDict && lire(ap.get(N('N'))), as = d instanceof PDFDict && d.get(N('AS'));
+        if (n instanceof PDFStream) add(n); else if (n instanceof PDFDict && as instanceof PDFName) add(n.get(as));
         if (ap instanceof PDFDict) for (const e of ap.values().map(lire)) { if (e instanceof PDFDict) e.values().forEach(z => porteur(lire(z))); else porteur(e); }
       }
     }
