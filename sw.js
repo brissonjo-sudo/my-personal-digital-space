@@ -4,12 +4,13 @@
  *  - Modifier index.html, commun/ ou modules/ : rien à faire. Les navigations sont servies en
  *    « réseau d'abord » ; la nouvelle version s'affiche au rechargement suivant.
  *  - Changer la version d'une bibliothèque CDN : mettre à jour l'URL dans
- *    index.html ET dans PRECACHE ci-dessous, PUIS incrémenter VERSION. L'ancien
+ *    index.html (et dans la CSP) ET dans PRECACHE ci-dessous (et son empreinte dans EMPREINTES,
+ *    si elle y figure), PUIS incrémenter VERSION. L'ancien
  *    cache est purgé à l'activation ; les nouvelles libs sont prises au rechargement.
  */
 'use strict';
 
-const VERSION = 'mpds-v8';                    // ← nom du cache ; bump si libs CDN changent
+const VERSION = 'mpds-v9';                    // ← nom du cache ; bump si libs CDN changent
 const PREFIXE = 'mpds-';                      // seuls les caches de ce préfixe nous appartiennent
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs';
 // SheetJS n'est plus publié sur cdnjs depuis 0.18.5 (version vulnérable)
@@ -24,6 +25,7 @@ const PRECACHE = [
   './commun/style.css',
   './commun/coeur.js',
   './commun/icones.js',
+  './commun/cdn-alerte.js',
   './commun/korpus.svg',
   './commun/polices/source-serif-4-latin-600-normal.woff2',
   './commun/polices/source-sans-3-latin-400-normal.woff2',
@@ -95,6 +97,23 @@ const PRECACHES = new Set([...PRECACHE, ...PRECACHE_OPTIONNEL].map(u => new URL(
 // OCR, lecture HEIC (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
 const NPM = 'https://cdn.jsdelivr.net/npm';
+// Empreintes des fichiers chargés à la demande, copie de la table INTEGRITE de commun/pdfjs.js (tests/verifier-cdn.js
+// compare les deux). La migration ne recopie un fichier que s'il y figure et lui correspond. Pas d'empreinte, pas de
+// migration : l'OCR (Tesseract, données de langue), sans empreinte avant la PR 7, est retéléchargé.
+const EMPREINTES = {
+  'https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js': 'sha384-BcRbGROz3cx4LSKcOw2L5YxAxiJPWIEmXRMrYbXu87aSiU5uMQ4qB9v8FEjrBhhq',
+  'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js': 'sha384-DDYDxilZ1LlqPSbaRHlrwh12h+3fUewuQj7HjscrZIWt5bGyQ+n0DHtIoZE3i3zU',
+  'https://cdn.jsdelivr.net/npm/libheif-js@1.23.5/libheif-wasm/libheif-bundle.js': 'sha384-QYMUACFeOR9DQlmZGsI+VXolKAMA0hYyiOXLSyd8o5rgrg9L+aKyRZCiiY7RNhPF',
+};
+
+// La réponse correspond-elle à l'une des empreintes sha384 de `integrity` (format de l'attribut integrity) ?
+// shortcut: seul sha384 est employé par l'application ; sans empreinte sha384, il n'y a rien à vérifier (vrai).
+async function verifie(rep, integrity) {
+  const attendues = integrity.split(/\s+/).filter(t => t.startsWith('sha384-'));
+  if (!attendues.length) return true;
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-384', await rep.clone().arrayBuffer()));
+  return attendues.includes('sha384-' + btoa(String.fromCharCode(...h)));
+}
 const OCR_PREFIXES = [`${NPM}/tesseract.js@`, `${NPM}/tesseract.js-core@`, `${NPM}/@tesseract.js-data/`, `${NPM}/@cantoo/pdf-lib@`, `${NPM}/marked@`, `${NPM}/libheif-js@`];
 
 // Ajoute au cache les entrées du précache qui y manquent (toutes à l'installation ; les manquantes après
@@ -120,9 +139,10 @@ self.addEventListener('install', event => {
 
 // L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
 // toucher à ses caches, seulement aux anciennes versions des nôtres.
-// Les fichiers mis en cache au premier usage (OCR, HEIC, marked, pdf-lib) ne sont pas dans le précache :
-// on les recopie avant la suppression, sinon l'OCR hors-ligne échouerait après chaque mise à jour.
-// shortcut: les anciennes versions de tesseract sont gardées aussi, faute de savoir laquelle servira ; à trier si le cache gonfle.
+// Les fichiers mis en cache au premier usage (HEIC, marked, pdf-lib) ne sont pas dans le précache :
+// on les recopie avant la suppression, sinon l'écriture de PDF hors-ligne échouerait après chaque mise à jour.
+// Seuls sont recopiés ceux dont l'empreinte est connue (EMPREINTES) et conforme : une entrée empoisonnée ne
+// passe pas d'une version à l'autre. Les fichiers de l'OCR, sans empreinte, sont retéléchargés.
 // Une copie qui échoue (quota…) laisse l'ancien cache en place : la migration est reprise à la navigation suivante (voir fetch).
 // toutes : à l'activation, toute autre version ; à la navigation, seulement les plus anciennes (l'ancien worker
 // ne doit pas vider le cache d'une version plus récente en cours d'installation). Nom non numérique : NaN, non touché.
@@ -135,9 +155,9 @@ async function migrer(toutes) {
       const ancien = await caches.open(n);
       for (const req of await ancien.keys()) {
         try {
-          if (OCR_PREFIXES.some(p => req.url.startsWith(p)) && !(await courant.match(req))) {
+          if (EMPREINTES[req.url] && !(await courant.match(req))) {
             const rep = await ancien.match(req);
-            if (rep) await courant.put(req, rep);
+            if (rep && await verifie(rep, EMPREINTES[req.url])) await courant.put(req, rep);
           }
         } catch { complet = false; }
       }
@@ -208,13 +228,18 @@ self.addEventListener('fetch', event => {
     // les mêmes libs, et le nôtre ne se reconstruirait jamais.
     const cache = await caches.open(VERSION);
     const enCache = await cache.match(req);
-    if (enCache) return enCache;
+    // Une entrée altérée (cache réécrit par une page de même origine, corruption) est évincée et redemandée au réseau, au lieu
+    // d'être servie : la page la refuserait (SRI) à chaque chargement, sans qu'elle soit jamais remplacée.
+    if (enCache) {
+      if (await verifie(enCache, req.integrity || EMPREINTES[req.url] || '')) return enCache;
+      await cache.delete(req).catch(() => {});
+    }
     const reponse = await fetch(req);
     // Fichiers de l'OCR (~5 Mo), pdf-lib et marked (versions épinglées) : téléchargés au premier
     // usage seulement, puis conservés pour un usage hors-ligne. Le précache est aussi reconstitué ici
     // (cache purgé par l'ancien outil, même origine) : sans cela, plus rien hors-ligne avant la prochaine VERSION.
-    // Précache : réponse ok seulement (une erreur ou une réponse opaque en cache casserait un <script crossorigin>).
-    if (OCR_PREFIXES.some(p => req.url.startsWith(p)) ? (reponse.ok || reponse.type === 'opaque') : PRECACHES.has(req.url) && reponse.ok) {
+    // Réponse ok seulement, pour tous : une erreur ou une réponse opaque (illisible, donc invérifiable) en cache casserait un <script crossorigin>.
+    if ((OCR_PREFIXES.some(p => req.url.startsWith(p)) || PRECACHES.has(req.url)) && reponse.ok) {
       event.waitUntil(cache.put(req, reponse.clone()).catch(() => {}));   // échec d'écriture (quota) : la réponse est servie quand même
     }
     return reponse;

@@ -2,21 +2,26 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <!-- Confidentialité imposée par le navigateur, et non seulement promise :
-       - connect-src : la page ne peut se connecter qu'à elle-même et aux trois CDN
-         (en lecture seule) qui servent les bibliothèques ; aucun envoi de vos
-         fichiers vers un autre serveur n'est possible, même par une bibliothèque
-         compromise (cdn.sheetjs.com : SheetJS n'est plus publié sur cdnjs depuis
-         0.18.5, version vulnérable) ;
-       - img-src, form-action, base-uri, object-src : autres voies de fuite fermées ;
-       - script-src : 'self' pour les fichiers de l'application (commun/, modules/),
-         'wasm-unsafe-eval' pour le moteur OCR (WebAssembly), blob: pour les scripts
-         vérifiés (SRI) exécutés dans les workers. 'unsafe-inline' est conservé tel
-         quel (politique inchangée) : il sert encore aux attributs onerror= des
-         balises CDN ci-dessous ; ne le retirer qu'après les avoir remplacés.
-       Chaque bibliothèque est en outre vérifiée par son empreinte (SRI, voir
-       INTEGRITE) : un fichier modifié sur le CDN est refusé. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://cdn.sheetjs.com; worker-src 'self' blob:; connect-src 'self' data: blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://cdn.sheetjs.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <!-- Politique de sécurité (CSP), appliquée par le navigateur. Ce qu'elle limite :
+       - connect-src : les connexions réseau (fetch, XHR, WebSocket) ne peuvent viser que la page
+         elle-même et les trois CDN qui servent les bibliothèques (cdn.sheetjs.com : SheetJS n'est
+         plus publié sur cdnjs depuis 0.18.5, version vulnérable). La CSP ne distingue pas lecture
+         et écriture sur ces CDN ;
+       - worker-src, img-src, form-action, base-uri, object-src : autres voies de fuite fermées ;
+       - script-src : 'self' pour les fichiers de l'application (commun/, modules/), les fichiers
+         exacts chargés par balise sur cdnjs et cdn.sheetjs.com (pas leurs autres chemins), jsDelivr
+         en entier (Tesseract, jusqu'à son chargement par empreinte), 'wasm-unsafe-eval' pour le
+         moteur OCR (WebAssembly), blob: pour les scripts vérifiés (SRI) exécutés dans les workers.
+         Pas de 'unsafe-inline' : aucun gestionnaire ni script en ligne (l'avertissement des balises
+         CDN est dans commun/cdn-alerte.js). style-src garde 'unsafe-inline' (non réexaminé ici).
+       Ce qu'elle ne couvre pas :
+       - la navigation : un script qui s'exécuterait dans la page pourrait encore envoyer des données
+         en changeant l'adresse de la page (location.href) ;
+       - frame-ancestors (page intégrée dans le cadre d'un autre site) : ignorée dans une balise
+         <meta>, elle demanderait un en-tête HTTP.
+       Contre une bibliothèque modifiée sur le CDN, la barrière est l'empreinte (SRI, voir INTEGRITE) :
+       un fichier modifié est refusé. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' data: blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://cdn.sheetjs.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>My Personal Digital Space</title>
 
@@ -30,16 +35,19 @@
        vérifiée par le navigateur (un attribut integrity par ligne : la CI compare
        chaque empreinte au fichier réellement servi par le CDN, voir
        tests/verifier-cdn.js).
+       cdn-alerte.js, sans defer, est en place avant elles : il affiche l'avertissement console d'une balise
+       en échec (attribut data-nom).
        defer : chargement en parallèle sans bloquer le premier affichage ;
        les scripts locaux ci-dessous sont aussi différés : ils s'exécutent après ces
        bibliothèques, dans l'ordre, avant DOMContentLoaded (montage des modules). -->
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" integrity="sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz" crossorigin="anonymous" onerror="console.warn('CDN : mammoth introuvable ou altéré')"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js" integrity="sha384-m6AyXEhyWRg2s2wrkDV64LGkaManYgMSAjn2U+zymzSJ42WthRSjCu1AqZJhoQV0" crossorigin="anonymous" onerror="console.warn('CDN : Turndown introuvable ou altéré')"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous" onerror="console.warn('CDN : PDF.js introuvable ou altéré')"></script>
-  <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous" onerror="console.warn('CDN : SheetJS introuvable ou altéré')"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js" integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs" crossorigin="anonymous" onerror="console.warn('CDN : PapaParse introuvable ou altéré')"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous" onerror="console.warn('CDN : JSZip introuvable ou altéré')"></script>
+  <script src="commun/cdn-alerte.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" integrity="sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz" crossorigin="anonymous" data-nom="mammoth"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js" integrity="sha384-m6AyXEhyWRg2s2wrkDV64LGkaManYgMSAjn2U+zymzSJ42WthRSjCu1AqZJhoQV0" crossorigin="anonymous" data-nom="Turndown"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous" data-nom="PDF.js"></script>
+  <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous" data-nom="SheetJS"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js" integrity="sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs" crossorigin="anonymous" data-nom="PapaParse"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous" data-nom="JSZip"></script>
 
   <link rel="stylesheet" href="commun/style.css">
   <link rel="stylesheet" href="modules/convertir/convertir.css">

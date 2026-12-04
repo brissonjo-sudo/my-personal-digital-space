@@ -11,11 +11,11 @@ const path = require('path');
 const crypto = require('crypto');
 
 const RACINE = path.resolve(__dirname, '..');
-// Sources de l'application : index.html + scripts locaux (la table INTEGRITE est dans
-// modules/convertir/convertir.js)
+// Sources de l'application : index.html + scripts locaux (tables INTEGRITE dans commun/pdfjs.js et
+// modules/convertir/convertir.js) + sw.js (table EMPREINTES)
 const fichiersApp = dossier => fs.readdirSync(path.join(RACINE, dossier), { withFileTypes: true })
   .flatMap(e => e.isDirectory() ? fichiersApp(path.join(dossier, e.name)) : e.name.endsWith('.js') ? [path.join(dossier, e.name)] : []);
-const html = ['index.html', ...fichiersApp('commun'), ...fichiersApp('modules')]
+const html = ['index.html', 'sw.js', ...fichiersApp('commun'), ...fichiersApp('modules')]
   .map(f => fs.readFileSync(path.join(RACINE, f), 'utf8')).join(String.fromCharCode(10));
 const sw   = fs.readFileSync(path.join(RACINE, 'sw.js'), 'utf8');
 const URL_CDN = /https:\/\/(?:cdnjs\.cloudflare\.com\/ajax\/libs|cdn\.jsdelivr\.net\/npm|cdn\.sheetjs\.com\/xlsx-[^/]+\/package)\/[^'"`\s]+/g;
@@ -34,10 +34,22 @@ for (const ligne of html.split('\n')) {
   empreintes.set(url, sri);
 }
 
-// Toute balise <script> externe porte une empreinte
+// Toute balise <script> externe porte une empreinte, et son URL exacte figure dans le script-src de la CSP
+// (cdnjs et SheetJS y sont limités aux fichiers chargés : une balise ajoutée sans la CSP serait bloquée)
+const csp = (fs.readFileSync(path.join(RACINE, 'index.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || '';
+const sources = ((csp.match(/script-src ([^;]+)/) || [])[1] || '').split(/\s+/);
+if (sources.includes("'unsafe-inline'")) erreur("script-src contient 'unsafe-inline'");
 for (const balise of html.match(/<script\b[^>]*\bsrc="https:[^>]*>/g) || []) {
   if (!/\bintegrity="sha384-/.test(balise)) erreur(`balise sans empreinte : ${balise}`);
+  const url = balise.match(/\bsrc="([^"]+)"/)[1];
+  if (!sources.includes(url) && !sources.some(h => /^https:\/\/[^/]+$/.test(h) && url.startsWith(h + '/'))) erreur(`balise absente du script-src de la CSP : ${url}`);
 }
+
+// Table EMPREINTES du service worker : mêmes entrées que INTEGRITE (commun/pdfjs.js)
+const table = (texte, nom) => new Map([...(texte.match(new RegExp(`const ${nom} = \\{([\\s\\S]*?)\\};`)) || [, ''])[1].matchAll(/'(https:[^']+)': '(sha384-[^']+)'/g)].map(m => [m[1], m[2]]));
+const tableSw = table(sw, 'EMPREINTES'), tablePdfjs = table(fs.readFileSync(path.join(RACINE, 'commun', 'pdfjs.js'), 'utf8'), 'INTEGRITE');
+if (!tableSw.size) erreur('table EMPREINTES introuvable dans sw.js');
+for (const [url, sri] of tableSw) if (tablePdfjs.get(url) !== sri) erreur(`EMPREINTES (sw.js) diffère de INTEGRITE (commun/pdfjs.js) pour ${url}`);
 
 // Tout script .js venant d'un CDN (dans la page ou le service worker) a une
 // empreinte : sinon il pourrait s'exécuter sans vérification

@@ -108,20 +108,21 @@ test('hors-ligne reconstruit même si le cache de l\'ancien outil contient les m
   await horsLigneOuvrePdf(page, context);
 });
 
-test('un changement de VERSION garde les fichiers mis en cache au premier usage (OCR, HEIC…)', async ({ page, context }) => {
+test('un changement de VERSION garde les fichiers vérifiés mis en cache au premier usage (HEIC…), pas les autres', async ({ page, context }) => {
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   const [sw] = context.serviceWorkers();
-  const garde = await sw.evaluate(async ([v]) => {
-    const ocr = OCR_PREFIXES[0] + 'ancien/worker.min.js', autre = 'https://exemple.test/autre.js';
-    const vieux = await caches.open('mpds-v0'); await vieux.put(ocr, new Response('ocr')); await vieux.put(autre, new Response('x'));
+  const heif = await page.evaluate(() => Object.keys(MPDS.pdfjs.INTEGRITE).find(u => u.endsWith('libheif-bundle.js')));   // fichier à empreinte connue, mis en cache au premier usage
+  const garde = await sw.evaluate(async ([v, heif]) => {
+    const ocr = OCR_PREFIXES[0] + 'ancien/worker.min.js', autre = 'https://exemple.test/autre.js';   // sans empreinte connue : non recopiés
+    const vieux = await caches.open('mpds-v0'); await vieux.put(heif, await fetch(heif)); await vieux.put(ocr, new Response('ocr')); await vieux.put(autre, new Response('x'));
     await caches.open('autre-outil');
     self.dispatchEvent(new ExtendableEvent('activate'));   // rejoue l'activation de la nouvelle version
     for (let i = 0; i < 50 && (await caches.keys()).includes('mpds-v0'); i++) await new Promise(r => setTimeout(r, 100));
     const cache = await caches.open(v);
-    return { ocr: !!(await cache.match(ocr)), autre: !!(await cache.match(autre)), vieux: (await caches.keys()).includes('mpds-v0'), tiers: (await caches.keys()).includes('autre-outil') };
-  }, [CACHE]);
-  expect(garde).toEqual({ ocr: true, autre: false, vieux: false, tiers: true });
+    return { heif: !!(await cache.match(heif)), ocr: !!(await cache.match(ocr)), autre: !!(await cache.match(autre)), vieux: (await caches.keys()).includes('mpds-v0'), tiers: (await caches.keys()).includes('autre-outil') };
+  }, [CACHE, heif]);
+  expect(garde).toEqual({ heif: true, ocr: false, autre: false, vieux: false, tiers: true });
 });
 
 test('la page d\'un sous-dossier ne remplace pas index.html en cache', async ({ page, context }) => {
@@ -170,9 +171,9 @@ test('une copie impossible à l\'activation ne la bloque pas et garde l\'ancien 
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   const [sw] = context.serviceWorkers();
-  const r = await sw.evaluate(async ([c]) => {
-    const ocr = OCR_PREFIXES[0] + 'ancien/worker.min.js';
-    const vieux = await caches.open('mpds-v0'); await vieux.put(ocr, new Response('ocr'));
+  const heif = await page.evaluate(() => Object.keys(MPDS.pdfjs.INTEGRITE).find(u => u.endsWith('libheif-bundle.js')));   // fichier à empreinte connue, mis en cache au premier usage
+  const r = await sw.evaluate(async ([c, ocr]) => {
+    const vieux = await caches.open('mpds-v0'); await vieux.put(ocr, await fetch(ocr));
     // rejoue l'activation en capturant sa promesse (waitUntil) et en notant l'appel à clients.claim()
     const attente = ExtendableEvent.prototype.waitUntil, claim = Clients.prototype.claim, put = Cache.prototype.put;
     let promesse, claimed = false;
@@ -185,7 +186,7 @@ test('une copie impossible à l\'activation ne la bloque pas et garde l\'ancien 
     const reprise = { erreur: await activer(), claimed, garde: (await caches.keys()).includes('mpds-v0'), copie: !!(await (await caches.open(c)).match(ocr)) };
     ExtendableEvent.prototype.waitUntil = attente; Clients.prototype.claim = claim;
     return { echec, reprise };
-  }, [CACHE]);
+  }, [CACHE, heif]);
   expect(r.echec).toEqual({ erreur: null, claimed: true, garde: true });
   expect(r.reprise).toEqual({ erreur: null, claimed: true, garde: false, copie: true });
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
@@ -195,9 +196,9 @@ test('une migration restée incomplète est reprise à la navigation suivante : 
   await ouvrirApp(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   const [sw] = context.serviceWorkers();
-  const ocr = await sw.evaluate(async ([c]) => {
-    const url = OCR_PREFIXES[0] + '9.9.9/ancien.js';
-    await (await caches.open('mpds-v0')).put(url, new Response('ocr'));
+  const heif = await page.evaluate(() => Object.keys(MPDS.pdfjs.INTEGRITE).find(u => u.endsWith('libheif-bundle.js')));   // fichier à empreinte connue, mis en cache au premier usage
+  const ocr = await sw.evaluate(async ([c, url]) => {
+    await (await caches.open('mpds-v0')).put(url, await fetch(url));
     const put = Cache.prototype.put;
     Cache.prototype.put = () => Promise.reject(new DOMException('quota', 'QuotaExceededError'));
     const attente = ExtendableEvent.prototype.waitUntil; let p;
@@ -205,11 +206,11 @@ test('une migration restée incomplète est reprise à la navigation suivante : 
     self.dispatchEvent(new ExtendableEvent('activate')); await p;   // activation : la copie échoue
     ExtendableEvent.prototype.waitUntil = attente; Cache.prototype.put = put;   // stockage rétabli
     return url;
-  }, [CACHE]);
+  }, [CACHE, heif]);
   await page.goto('index.html');   // navigation racine en ligne : la migration reprend
   await expect.poll(() => sw.evaluate(async ([c, u]) => ({ copie: !!(await (await caches.open(c)).match(u)), vieux: (await caches.keys()).includes('mpds-v0') }), [CACHE, ocr])).toEqual({ copie: true, vieux: false });
   await context.setOffline(true);
-  expect(await page.evaluate(async u => (await (await fetch(u)).text()), ocr)).toBe('ocr');
+  expect((await page.evaluate(async u => (await (await fetch(u)).text()), ocr)).length).toBeGreaterThan(10_000);
 });
 
 test('navigation : le cache d\'une version plus récente (en cours d\'installation) n\'est ni vidé ni supprimé', async ({ page, context }) => {
