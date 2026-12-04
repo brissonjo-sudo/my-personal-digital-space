@@ -103,9 +103,10 @@ const echapperTitre = s => echapperAlt(s).replace(/"/g, '\\"');
 
 // Texte brut (cellule CSV ou Excel, texte de diapositive, corps texte d'un courriel) recopié dans le Markdown :
 // « [ » « ] » « < » échappés, il ne peut former ni lien, ni image, ni lien automatique, ni définition de référence.
-// « ftp:// » : le « : » est échappé aussi (marked en ferait un lien automatique ftp:).
+// « ftp:// » : une barre oblique inverse avant « : » (marked en ferait un lien automatique ftp:). Aussi dans echapperMd et Turndown.
+const echapperFtp = s => s.replace(/ftp(?=:\/\/)/gi, '$&\\');
 // Une barre oblique inverse qui précède l'un d'eux (ou une autre barre) est doublée, sinon elle annulerait l'échappement.
-const echapperLiens = s => String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]|(?<=ftp)(?=:\/\/)/gi, '\\$&');
+const echapperLiens = s => echapperFtp(String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]/g, '\\$&'));
 
 // Extension de fichier d'une image d'après son type MIME (image/jpeg → jpg)
 function extensionImage(type) {
@@ -449,7 +450,7 @@ function tousXml(n, nom, acc = []) {
 const ECHAPPEMENTS_MD = [[/\\/g, '\\\\'], [/\*/g, '\\*'], [/^-/g, '\\-'], [/^\+ /g, '\\+ '], [/^(=+)/g, '\\$1'],
   [/^(#{1,6}) /g, '\\$1 '], [/`/g, '\\`'], [/^~~~/g, '\\~~~'], [/\[/g, '\\['], [/\]/g, '\\]'], [/</g, '\\<'], [/^>/g, '\\>'],
   [/_/g, '\\_'], [/^(\d+)\. /g, '$1\\. ']];
-const echapperMd = s => ECHAPPEMENTS_MD.reduce((t, [re, r]) => t.replace(re, r), s);
+const echapperMd = s => echapperFtp(ECHAPPEMENTS_MD.reduce((t, [re, r]) => t.replace(re, r), s));
 
 // Styles utiles d'un document OpenDocument : gras / italique des styles de
 // texte, listes numérotées, pages masquées (présentations).
@@ -708,6 +709,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, cibleSure, cibleMd, echapperAlt, echapperTitre, echapperLiens, extensionSure, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, cibleSure, cibleMd, echapperAlt, echapperTitre, echapperFtp, echapperLiens, extensionSure, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();

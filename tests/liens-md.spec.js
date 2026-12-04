@@ -271,3 +271,17 @@ test('.md déposé : repris tel quel', async ({ page }) => {
   });
   expect(md).toBe('[site](https://a.fr) et ftp://x.fr');
 });
+
+test('ftp:// dans le texte HTML, ODT et l\'objet d\'un courriel (D3 bis) : aucun lien ftp', async ({ page }) => {
+  const mds = await page.evaluate(async () => {
+    resultats = [];
+    await traiterFichiers([
+      Fab.texte('f.html', '<p>Voir ftp://evil.fr/x et FTP://evil.fr/y</p>'),
+      await Fab.odt('f.odt', '<text:p>Voir ftp://evil.fr/x et FTP://evil.fr/y</text:p>'),
+      Fab.texte('f.eml', 'From: a@b.fr\r\nSubject: ftp://evil.fr/s\r\nContent-Type: text/plain\r\n\r\ncorps\r\n'),
+    ]);
+    return resultats.map(r => ({ nom: r.nomMd, md: r.md }));
+  });
+  expect(mds.length).toBe(3);
+  expect(await mauvaisesCibles(page, mds)).toEqual([]);
+});

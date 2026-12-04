@@ -116,7 +116,7 @@ function creerTurndown() {
   // titre Markdown tient sur une ligne, sinon la suite devient un simple paragraphe
   // « < » échappé aussi dans le texte : <javascript:…> serait un lien automatique, <a href=…> du HTML brut
   const echapperTd = td.escape.bind(td);
-  td.escape = s => echapperTd(s).replace(/</g, '\\<');
+  td.escape = s => echapperFtp(echapperTd(s).replace(/</g, '\\<'));
   td.addRule('titre', {
     filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     replacement: (contenu, n) => {
