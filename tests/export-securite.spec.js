@@ -676,3 +676,49 @@ test('AP : l\'apparence affichée d\'une annotation gardée, partagée avec une 
   });
   for (const [v, x] of Object.entries(r)) for (const m of ['enr', 'ext', 'cav']) expect([v, m, x[m]]).toEqual([v, m, { px: [255, 0, 0], off: v === 'etatAffiche' && m === 'enr' ? 1 : 0 }]);   // enregistrer : la page 2 est gardée et dessine l'état /Off
 });
+
+test('B4 (calques) : règles d\'affichage conservées, filtrées (/Usage Print, View, Export, Zoom en valeurs directes ; /AS limité aux calques gardés) ; même rendu écran et impression', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, S, police, p1, p2 } = await V.base();
+    // a : visible à l'écran, masqué à l'impression ; b : masqué à l'écran, imprimé ; c : calque de la page 2 seule
+    const a = ctx.register(ctx.obj({ Type: 'OCG', Name: S('Ecran'), Usage: { Print: { Subtype: 'Print', PrintState: 'OFF' }, View: { ViewState: 'ON' }, Zoom: { min: 0.5, max: 4 }, CreatorInfo: { Creator: S('S_OC_AUTEUR'), Subtype: 'Artwork' }, Language: { Lang: S('S_OC_LANG'), Preferred: 'ON' }, User: { Type: 'Ind', Name: [S('S_OC_USER')] }, PageElement: { Subtype: 'HF' } } }));
+    const b = ctx.register(ctx.obj({ Type: 'OCG', Name: S('Papier'), Usage: { Print: { Subtype: 'Print', PrintState: 'ON' }, View: { ViewState: 'OFF' }, Export: { ExportState: 'OFF' } } }));
+    const c = ctx.register(ctx.obj({ Type: 'OCG', Name: S('P2') }));
+    p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Properties: { oa: a, ob: b } }));
+    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET /OC /oa BDC 1 0 0 rg 20 20 40 40 re f EMC /OC /ob BDC 0 0 1 rg 100 20 40 40 re f EMC')));
+    p2.node.set(N('Resources'), ctx.obj({ Properties: { oc: c } }));
+    p2.node.set(N('Contents'), ctx.register(ctx.flateStream('/OC /oc BDC 0 0 0 rg 50 50 40 40 re f EMC')));
+    d.catalog.set(N('OCProperties'), ctx.obj({ OCGs: [a, b, c], D: { OFF: [b], AS: [{ Event: 'Print', Category: ['Print'], OCGs: [a, b] }, { Event: 'View', Category: ['View'], OCGs: [a, c] }, { Event: 'Export', Category: ['Export'], OCGs: [c] }] } }));
+    const src = await V.source(d), out = {};
+    const rendre = async (octets, intent) => {
+      const doc = await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise, pg = await doc.getPage(1), vue = pg.getViewport({ scale: 1 });
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.round(vue.width), height: Math.round(vue.height) }), g = cv.getContext('2d');
+      await pg.render({ canvasContext: g, viewport: vue, intent, optionalContentConfigPromise: doc.getOptionalContentConfig() }).promise;
+      const px = [[40, 160], [120, 160]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3).join());
+      doc.destroy(); return px;
+    };
+    out.rendu = { source: { display: await rendre(src.brut, 'display'), print: await rendre(src.brut, 'print') } };
+    for (const [m, pages] of [['ext', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]], ['enr', [V.p(src, 0), V.p(src, 1)]]]) {
+      const e = await V.exp(pages);
+      const dc = await PDFLib.PDFDocument.load(e.o), oc = dc.catalog.lookup(N('OCProperties')), D = oc.lookup(N('D')), as = D.lookup(N('AS'));
+      const usage = oc.lookup(N('OCGs')).asArray().map(x => { const o = dc.context.lookup(x); return o.lookup(N('Name')).decodeText() + ':' + (o.lookup(N('Usage')) ? String(o.lookup(N('Usage'))).replace(/\s+/g, '') : ''); });
+      out[m] = { usage, as: as ? as.asArray().map(x => { const o = dc.context.lookup(x); return String(o.lookup(N('Event'))) + ':' + o.lookup(N('OCGs')).size(); }) : null,
+        fuites: V.restes(await V.fuites(e.o, ['S_OC_AUTEUR', 'S_OC_LANG', 'S_OC_USER', 'Artwork'])),
+        rendu: { display: await rendre(e.o, 'display'), print: await rendre(e.o, 'print') } };
+    }
+    return out;
+  });
+  for (const m of ['ext', 'cav', 'enr']) {
+    expect([m, r[m].fuites]).toEqual([m, []]);
+    expect(r[m].usage.find(u => u.startsWith('Ecran'))).toContain('/Print<</Subtype/Print/PrintState/OFF>>');
+    expect(r[m].usage.find(u => u.startsWith('Ecran'))).toContain('/Zoom');
+    expect(r[m].usage.find(u => u.startsWith('Ecran'))).not.toContain('CreatorInfo');
+    expect(r[m].usage.find(u => u.startsWith('Papier'))).toContain('/PrintState/ON');
+    expect(r[m].usage.find(u => u.startsWith('Papier'))).toContain('/ExportState/OFF');
+    expect(m === 'enr' || !r[m].usage.some(u => u.startsWith('P2'))).toBe(true);
+    // /AS : Print (a, b) et View (a seul, c retiré) ; Export (c seul) disparaît
+    expect([m, r[m].as]).toEqual([m, m === 'enr' ? ['/Print:2', '/View:2', '/Export:1'] : ['/Print:2', '/View:1']]);
+    // PDF.js 3.11 ne lit ni /Usage ni /AS : le rendu suit l'état par défaut (a visible, b masqué), identique à la source dans les deux intents
+    expect([m, r[m].rendu]).toEqual([m, r.rendu.source]);
+  }
+});

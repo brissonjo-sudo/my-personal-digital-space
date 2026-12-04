@@ -132,7 +132,10 @@
     Fn: ['*', { ...F('FunctionType Domain Range Size BitsPerSample Order Encode Decode C0 C1 N Bounds Filter Length'), DecodeParms: 'DP[]', Functions: 'Fn[]' }],
     ICC: ['s', { ...F('N Range Filter Length'), Alternate: 'CS', DecodeParms: 'DP[]' }],
     DNA: ['d', { Subtype: 'v', Colorants: 'CS{}', Process: 'd', MixingHints: 'd' }],
-    OC: ['d', { ...F('Type Name Intent P'), OCGs: 'OC[]' }],
+    OC: ['d', { ...F('Type Name Intent P'), OCGs: 'OC[]', Usage: 'Usage' }],
+    // règles d'affichage d'un calque (impression, écran, export, zoom) : valeurs directes seulement ; ni CreatorInfo, ni Language, ni User, ni PageElement
+    Usage: ['d', { Print: 'UsageP', View: 'UsageV', Export: 'UsageE', Zoom: 'UsageZ' }],
+    UsageP: ['d', F('Subtype PrintState')], UsageV: ['d', F('ViewState')], UsageE: ['d', F('ExportState')], UsageZ: ['d', F('min max')],
     Libre: ['d', {}],   // propriétés d'un contenu marqué (cible de BDC) : valeurs directes seulement
     Annot: ['d', { ...F('Type Subtype Rect Contents NM M F AS Border C QuadPoints InkList Vertices L IC LE CA Q DA DS RC RD T Subj CreationDate FT Ff V DV Opt TU TM MaxLen Name Open State StateModel RT IT H Rotate'),
       BS: 'd', BE: 'd', AP: 'AP', MK: 'MK', OC: 'OC', A: 'Act', PA: 'Act', Dest: 'dst', Popup: 'AnnotP', IRT: 'AnnotP', Parent: 'AnnotP', P: 'Pg' }],

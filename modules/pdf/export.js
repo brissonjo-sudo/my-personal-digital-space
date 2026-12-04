@@ -179,7 +179,7 @@
     const copies = new Map();    // page du modèle → page copiée
     const perdus = new Set();    // éléments du document que l'export ne recopie pas
     const avisSource = new Set();   // avertissements propres à la source (protection, signature)
-    const calques = [], calquesOff = [];   // /OCProperties du fichier produit : calques des pages gardées, et ceux qui sont à OFF
+    const calques = [], calquesOff = [], calquesAS = [];   // /OCProperties du fichier produit : calques des pages gardées, et ceux qui sont à OFF
     for (const src of new Set(pages.map(p => p.source))) {
       let lecteur;
       try {
@@ -212,7 +212,7 @@
         copies.set(p, PDFPage.of(sortie.context.lookup(ref), ref, sortie));
       }
       // Calques : copiés avec le même copieur, seulement ceux que le schéma atteint depuis les pages gardées ; l'état OFF est conservé
-      // (sans cela, un calque caché devient visible). shortcut : /Order, /RBGroups, /AS et les configurations alternatives ne sont pas recopiés.
+      // (sans cela, un calque caché devient visible), avec ses règles /Usage (schéma) et /AS. shortcut : /Order, /RBGroups et les configurations alternatives ne sont pas recopiés.
       const oc = cat.lookup(PDFName.of('OCProperties')), refs = (dic, cle) => { const a = dic instanceof PDFDict && dic.lookup(PDFName.of(cle)); return a instanceof PDFArray ? a.asArray() : []; };
       if (oc instanceof PDFDict) {
         const conf = oc.lookup(PDFName.of('D')), off = refs(conf, 'OFF'), on = refs(conf, 'ON'), base = conf instanceof PDFDict && String(conf.lookup(PDFName.of('BaseState')));
@@ -220,6 +220,12 @@
           const n = copieur.traversedObjects.get(r);
           calques.push(n);
           if (base === '/OFF' ? !on.includes(r) : off.includes(r)) calquesOff.push(n);
+        }
+        // /AS (événements View, Print, Export) : seulement les calques gardés ; une entrée qui n'en a plus est retirée
+        for (const e of refs(conf, 'AS')) {
+          const d = lecteur.context.lookup(e), ev = d instanceof PDFDict && d.lookup(PDFName.of('Event')), cat = d instanceof PDFDict && d.lookup(PDFName.of('Category'));
+          const og = d instanceof PDFDict ? refs(d, 'OCGs').filter(r => calquesUtilises.has(lecteur.context.lookup(r)) && copieur.traversedObjects.has(r)).map(r => copieur.traversedObjects.get(r)) : [];
+          if (ev instanceof PDFName && og.length) calquesAS.push(sortie.context.obj({ Event: ev, Category: cat instanceof PDFArray ? cat.asArray().filter(x => x instanceof PDFName) : [], OCGs: og }));
         }
       }
     }
@@ -231,7 +237,7 @@
       sortie.addPage(c);
       await aplatir(sortie, c, p.annots || [], polices);
     }
-    if (calques.length) sortie.catalog.set(PDFName.of('OCProperties'), sortie.context.obj({ OCGs: calques, D: { BaseState: 'ON', OFF: calquesOff } }));
+    if (calques.length) sortie.catalog.set(PDFName.of('OCProperties'), sortie.context.obj({ OCGs: calques, D: { BaseState: 'ON', OFF: calquesOff, ...(calquesAS.length ? { AS: calquesAS } : {}) } }));
     // Garde-fou indépendant du filtrage : tout flux du fichier doit être justifié par une page (ressources.js). Dès qu'une page d'une
     // source est retirée (caviardage, extraction, suppression), ses ressources ne doivent pas rester : les replis « garder en cas de doute » sont refusés.
     const retire = [...new Set(pages.map(p => p.source))].some(s => s.doc && new Set(pages.filter(p => p.source === s).map(p => p.index)).size < s.doc.numPages);
