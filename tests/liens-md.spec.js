@@ -56,9 +56,9 @@ test('témoin : liens https, mailto, ancre et image locale intacts', async ({ pa
 
 test('fonctions : liste blanche des cibles', async ({ page }) => {
   const r = await page.evaluate(() => ({
-    sures: ['https://a.fr/x', 'HTTP://a.fr', 'mailto:a@b.fr', '#ancre', 'images/a.png', 'a.html#x', 'https://a.fr/?a=1&amp;b=2'].filter(h => !cibleSure(h)),
+    sures: ['https://a.fr/x', 'HTTP://a.fr', 'mailto:a@b.fr', '#ancre', 'images/a.png', 'a.html#x', 'https://a.fr/?a=1&amp;b=2', 'https://exemple.fr/?q=a%5Cb', 'mailto:a@b.fr?body=C%3A%5Cdossier'].filter(h => !cibleSure(h)),
     dangereuses: ['', 'javascript:alert(1)', ' java\tscript:x', 'javascript&colon;x', 'javascript&#58;x', 'jav&#x61;script:x', '%6Aavascript:x',
-      'obsidian://x', 'file:///x', 'ms-msdt:x', 'search-ms:x', 'data:text/html,x', '../x', 'a/../../x', '/x', '//x', '\\\\x', 'a\\b', 'x&bogus;:y'].filter(h => cibleSure(h)),
+      'obsidian://x', 'file:///x', 'ms-msdt:x', 'search-ms:x', 'data:text/html,x', '../x', 'a/../../x', 'a%5Cb', '/x', '//x', '\\\\x', 'a\\b', 'x&bogus;:y'].filter(h => cibleSure(h)),
     cible: cibleMd('https://a.fr/a b(c)"d"<e>\\f?x=1&y=2&#58;&colon;'),
     alt: echapperAlt('a\\\n[b]<c> \\'),
   }));
@@ -235,4 +235,39 @@ test('OCR (A6) : les lignes reconnues passent par le même puits, sans lien', as
   ] }]).join('\n\n'), AUTO);
   expect(md).toContain('ocr');
   expect(await mauvaisesCibles(page, [{ nom: 'ocr', md }])).toEqual([]);
+});
+
+// Texte brut : un .txt et un collage texte sont du texte, pas du Markdown (les .md restent repris tels quels)
+const CHARGES_TEXTE = ['[x](javascript:alert(1))', '<javascript:alert(2)>', '[r]: javascript:alert(3)', '![i](file:///C:/Windows/win.ini)',
+  'ftp://evil.fr/x', 'FTP://evil.fr/y', '[x]: obsidian://open?vault=z'];
+
+test('.txt déposé (D1, D3) : le texte ne forme ni lien, ni image, ni définition, ni lien ftp', async ({ page }) => {
+  const md = await page.evaluate(async c => {
+    resultats = [];
+    await traiterFichiers([Fab.texte('note.txt', 'Avant\n\n' + c.join('\n\n') + '\n\nVoir http://a.fr/x et C:\\dossier\\f ok')]);
+    return resultats[0].md;
+  }, CHARGES_TEXTE);
+  expect(await mauvaisesCibles(page, [{ nom: 'txt', md }])).toEqual([]);
+  expect(md).toContain('javascript:alert(1)');   // le texte reste lisible
+});
+
+test('collage texte brut (D1, D3) : le texte ne forme ni lien, ni image, ni définition, ni lien ftp', async ({ page }) => {
+  const avant = await page.evaluate(() => resultats.length);
+  await page.evaluate(t => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', t);
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+  }, CHARGES_TEXTE.join('\n\n'));
+  await expect.poll(() => page.evaluate(() => resultats.length)).toBeGreaterThan(avant);
+  const md = await page.evaluate(n => resultats[n].md, avant);
+  expect(await mauvaisesCibles(page, [{ nom: 'collage-texte', md }])).toEqual([]);
+});
+
+test('.md déposé : repris tel quel', async ({ page }) => {
+  const md = await page.evaluate(async () => {
+    resultats = [];
+    await traiterFichiers([Fab.texte('a.md', '[site](https://a.fr) et ftp://x.fr')]);
+    return resultats[0].md;
+  });
+  expect(md).toBe('[site](https://a.fr) et ftp://x.fr');
 });

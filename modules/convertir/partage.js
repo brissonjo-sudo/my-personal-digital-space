@@ -84,13 +84,12 @@ function decoderCible(h) {
 }
 function cibleSure(href) {
   const s = decoderCible(href);
-  if (!s || s.includes('\\')) return false;
+  if (!s) return false;
   if (/&[a-z][a-z0-9]*;/i.test(s.split(/[/?#]/)[0])) return false;   // entité inconnue avant la fin du schéma
   const schema = s.match(/^([a-z][a-z0-9+.-]*):/i);
   if (schema) return /^(https?|mailto)$/i.test(schema[1]);
-  return !s.startsWith('/') && !s.split(/[/?#]/)[0].includes(':') && !s.split(/[?#]/)[0].split('/').includes('..');
+  return !s.startsWith('/') && !s.includes('\\') && !s.split(/[/?#]/)[0].includes(':') && !s.split(/[?#]/)[0].split('/').includes('..');
 }
-const lienDangereux = h => !cibleSure(h);
 
 // Cible écrite dans « ](…) » : espaces, parenthèses, chevrons, guillemets et barres obliques inverses en %XX,
 // et « & » devant ce qui ressemblerait à une entité (« &colon; », « &#58; »), que Markdown décoderait.
@@ -104,8 +103,9 @@ const echapperTitre = s => echapperAlt(s).replace(/"/g, '\\"');
 
 // Texte brut (cellule CSV ou Excel, texte de diapositive, corps texte d'un courriel) recopié dans le Markdown :
 // « [ » « ] » « < » échappés, il ne peut former ni lien, ni image, ni lien automatique, ni définition de référence.
+// « ftp:// » : le « : » est échappé aussi (marked en ferait un lien automatique ftp:).
 // Une barre oblique inverse qui précède l'un d'eux (ou une autre barre) est doublée, sinon elle annulerait l'échappement.
-const echapperLiens = s => String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]/g, '\\$&');
+const echapperLiens = s => String(s ?? '').replace(/\\(?=[\\[\]<])|[[\]<]|(?<=ftp)(?=:\/\/)/gi, '\\$&');
 
 // Extension de fichier d'une image d'après son type MIME (image/jpeg → jpg)
 function extensionImage(type) {
@@ -708,6 +708,6 @@ async function convOdp(ab, nom, ctx) {
   return { md: blocs.join('\n\n') + '\n', images: c.images };
 }
 
-Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, cibleSure, cibleMd, echapperAlt, echapperTitre, lienDangereux, echapperLiens, extensionSure, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
+Object.assign(self, { extOf, baseName, ecapperCellule, construireTableMd, detecterEtDecoder, desescaperXml, cibleSure, cibleMd, echapperAlt, echapperTitre, echapperLiens, extensionSure, extensionImage, normaliserResultat, AFFICHAGE_FR, FORMATS_DATE_LOCAUX, deuxChiffres, separateursFr, texteDate, texteCellule, rognerGrille, lignesFeuille, convTableur, convCsv, attributXml, resoudreChemin, relationsPptx, ordreDiapos, texteParagraphePptx, paragraphesPptx, ESPACES_IGNORES, formeTextePptx, tableauPptx, TYPES_IMAGE, convPptx, analyserXml, enfantsXml, texteXml, premierXml, tousXml, ECHAPPEMENTS_MD, echapperMd, stylesOdf, ouvrirOdf, imageOdf, encadrerMd, enLigneOdf, listeOdf, tableauOdf, blocsOdf, convOdt, convOdp });
 }
 codePartage();

@@ -710,7 +710,7 @@ const convImage = async (ab, nom) =>
 // .txt → Markdown
 async function convTxt(ab, nom) {
   const texte = detecterEtDecoder(ab);
-  return `# ${echapperLiens(baseName(nom))}\n\n${texte.trim()}\n`;
+  return `# ${echapperLiens(baseName(nom))}\n\n${echapperLiens(texte.trim())}\n`;
 }
 
 // .md → Markdown tel quel (pour l'exporter en Word ou en PDF)
