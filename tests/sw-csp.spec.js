@@ -186,25 +186,68 @@ test('réinstallation sans changer VERSION : le moteur OCR et libheif (empreinte
   expect(r.total).toBeGreaterThan(50);
 });
 
+// Rejoue l'installation sur le worker actif ; renvoie l'erreur éventuelle
+const REINSTALLER = async () => {
+  const attente = ExtendableEvent.prototype.waitUntil; let p;
+  ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
+  self.dispatchEvent(new ExtendableEvent('install'));
+  let erreur = null; await p.catch(e => { erreur = String(e); });
+  ExtendableEvent.prototype.waitUntil = attente;
+  return erreur;
+};
+// Empreinte de chaque entrée du cache : url, type de la réponse et SHA-256 du corps
+const INSTANTANE = async c => {
+  const cache = await caches.open(c), r = {};
+  for (const k of await cache.keys()) {
+    const rep = await cache.match(k);
+    r[k.url] = rep.type + ' ' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', await rep.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  return r;
+};
+
 test('réinstallation en échec (CDN du précache injoignable) : le cache actif n\'est pas modifié, l\'application se charge hors ligne', async ({ page, context }) => {
   await pret(page);
   const [sw] = context.serviceWorkers();
-  const avant = await sw.evaluate(async c => (await (await caches.open(c)).keys()).map(k => k.url).sort(), CACHE);
-  const r = await sw.evaluate(async c => {
-    const fetchInitial = self.fetch;
-    self.fetch = (r, i) => String(r.url || r).endsWith('/pdf.worker.min.js') ? Promise.reject(new TypeError('CDN injoignable')) : fetchInitial.call(self, r, i);
-    const attente = ExtendableEvent.prototype.waitUntil; let p;
-    ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
-    self.dispatchEvent(new ExtendableEvent('install'));
-    let erreur = null; await p.catch(e => { erreur = String(e); });
-    ExtendableEvent.prototype.waitUntil = attente; self.fetch = fetchInitial;
-    return { erreur, apres: (await (await caches.open(c)).keys()).map(k => k.url).sort() };
-  }, CACHE);
-  expect(r.erreur).not.toBeNull();
-  expect(r.apres).toEqual(avant);
+  const avant = await sw.evaluate(INSTANTANE, CACHE);
+  // un fichier du précache injoignable (connexion refusée), propre à ce worker : ne gêne pas les tests lancés en parallèle
+  await sw.evaluate(() => { PRECACHE.push('http://127.0.0.1:9/injoignable.js'); });
+  const erreur = await sw.evaluate(REINSTALLER);
+  expect(erreur).not.toBeNull();
+  expect(await sw.evaluate(INSTANTANE, CACHE)).toEqual(avant);
   await context.setOffline(true);
   await page.reload();
   await ouvrirApp(page);
+});
+
+test('réinstallation en échec d\'écriture (quota dépassé en cours de route) : cache actif identique octet pour octet, application hors ligne', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  // état « ancien » reconnaissable : index.html et un script locaux portent un marqueur que la nouvelle version n'a pas ;
+  // le worker PDF.js (1 Mo, écrit après eux) est réduit à presque rien, pour que sa réécriture dépasse le quota
+  await sw.evaluate(async c => {
+    const cache = await caches.open(c);
+    for (const u of ['index.html', 'commun/coeur.js']) {
+      const k = (await cache.keys()).find(r => r.url.endsWith('/' + u));
+      await cache.put(k, new Response((await (await cache.match(k)).text()) + '\n<!-- ANCIEN -->', { headers: (await cache.match(k)).headers }));
+    }
+    const worker = (await cache.keys()).find(r => r.url.endsWith('/pdf.worker.min.js'));
+    await cache.put(worker, new Response('/* ancien */', { headers: (await cache.match(worker)).headers }));
+  }, CACHE);
+  const avant = await sw.evaluate(INSTANTANE, CACHE);
+  const cdp = await context.newCDPSession(page);
+  const origine = new URL(page.url()).origin;
+  const { usage } = await cdp.send('Storage.getUsageAndQuota', { origin: origine });
+  // marge inférieure à la croissance du worker : index.html et les scripts s'écrivent avant, puis une écriture dépasse le quota
+  await cdp.send('Storage.overrideQuotaForOrigin', { origin: origine, quotaSize: usage + 30_000 });
+  let erreur;
+  try { erreur = await sw.evaluate(REINSTALLER); } finally { await cdp.send('Storage.overrideQuotaForOrigin', { origin: origine }); }
+  expect(erreur, 'le dépassement de quota doit faire échouer l\'installation').toMatch(/quota/i);
+  expect(await sw.evaluate(INSTANTANE, CACHE)).toEqual(avant);
+  await context.setOffline(true);
+  await page.reload();
+  await ouvrirApp(page);
+  expect(await page.evaluate(async () => (await (await fetch('commun/coeur.js')).text()).endsWith('<!-- ANCIEN -->'))).toBe(true);
 });
 
 test('réinstallation sans changer VERSION : poison posé d\'avance (précache, entrées à empreinte) remplacé ou supprimé', async ({ page, context }) => {
@@ -230,4 +273,18 @@ test('réinstallation sans changer VERSION : poison posé d\'avance (précache, 
   expect(r.total).toBeGreaterThan(50);
   await page.reload();   // l'application repart du cache réparé
   await ouvrirApp(page);
+});
+
+test("addAll (mode cors) stocke les réponses d'un CDN d'une autre origine en type cors", async ({ page, context }) => {
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  const url = new URL(page.url()).origin.replace('localhost', '127.0.0.1') + '/__libs__/pdf.js/3.11.174/pdf.min.js';   // autre origine, comme un CDN
+  const type = await sw.evaluate(async u => {
+    const cache = await caches.open('essai-cors');
+    await cache.addAll([new Request(u, { mode: 'cors', cache: 'no-cache' })]);
+    const t = (await cache.match(u)).type;
+    await caches.delete('essai-cors');
+    return t;
+  }, url);
+  expect(type).toBe('cors');
 });

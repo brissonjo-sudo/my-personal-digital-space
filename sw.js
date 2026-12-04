@@ -141,18 +141,16 @@ async function remplir(cache) {
 }
 
 // Installation (y compris quand sw.js change sans que VERSION change : le cache actif est alors celui qu'on met à jour).
-// Jamais de suppression avant d'avoir réussi : 1. tout le précache est téléchargé d'abord (une panne laisse le cache intact),
-// 2. puis écrit par-dessus les entrées existantes (un poison posé d'avance est écrasé), 3. puis les autres entrées sont triées.
+// Jamais de suppression avant d'avoir réussi, et jamais de cache à moitié mis à jour :
+// 1. tout le précache est téléchargé et écrit par UN SEUL cache.addAll, opération par lot, tout ou rien (spécification Service
+//    Worker, « batch cache operations ») : si un téléchargement ou une écriture (quota) échoue, rien n'est modifié et les entrées
+//    existantes restent en place ; sinon elles sont toutes remplacées, un poison posé d'avance est donc écrasé. addAll lit lui-même
+//    les corps : pas de connexion retenue par un corps non lu. Les réponses CDN restent de type cors.
+// 2. puis les autres entrées sont triées. Cette phase ne fait que supprimer : interrompue au milieu, elle laisse un cache sain
+//    (au pire, des entrées de plus, retriées à la prochaine installation).
 const ESSENTIELS = new Set(PRECACHE.map(u => new URL(u, self.location).href));
 async function reinstaller(cache) {
-  const recus = await Promise.all(PRECACHE.map(async u => {
-    const req = new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin', cache: 'no-cache' });
-    const rep = await fetch(req);
-    if (!rep.ok) throw new Error(`${u} : erreur HTTP ${rep.status}`);
-    await rep.clone().arrayBuffer();   // lit tout : un corps non lu garde sa connexion (6 par hôte) et bloquerait les autres téléchargements
-    return [req, rep];
-  }));
-  for (const [req, rep] of recus) await cache.put(req, rep);
+  await cache.addAll(PRECACHE.map(u => new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin', cache: 'no-cache' })));
   // Hors précache, une entrée n'est gardée que si son empreinte est connue et conforme (moteur OCR, libheif, pdf-lib, marked).
   // Les données de langue de l'OCR, sans empreinte avant la PR 7, sont supprimées : Tesseract les relit depuis son IndexedDB.
   for (const req of await cache.keys()) {
