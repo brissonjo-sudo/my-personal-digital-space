@@ -45,11 +45,14 @@ for (const balise of html.match(/<script\b[^>]*\bsrc="https:[^>]*>/g) || []) {
   if (!sources.includes(url) && !sources.some(h => /^https:\/\/[^/]+$/.test(h) && url.startsWith(h + '/'))) erreur(`balise absente du script-src de la CSP : ${url}`);
 }
 
-// Table EMPREINTES du service worker : mêmes entrées que INTEGRITE (commun/pdfjs.js)
+// Table EMPREINTES du service worker : exactement les entrées des tables INTEGRITE de commun/pdfjs.js et de
+// modules/convertir/convertir.js (sinon la migration perdrait des fichiers, ou en recopierait sans les vérifier)
 const table = (texte, nom) => new Map([...(texte.match(new RegExp(`const ${nom} = \\{([\\s\\S]*?)\\};`)) || [, ''])[1].matchAll(/'(https:[^']+)': '(sha384-[^']+)'/g)].map(m => [m[1], m[2]]));
-const tableSw = table(sw, 'EMPREINTES'), tablePdfjs = table(fs.readFileSync(path.join(RACINE, 'commun', 'pdfjs.js'), 'utf8'), 'INTEGRITE');
+const tableSw = table(sw, 'EMPREINTES');
+const tablesApp = new Map([...table(fs.readFileSync(path.join(RACINE, 'commun', 'pdfjs.js'), 'utf8'), 'INTEGRITE'), ...table(fs.readFileSync(path.join(RACINE, 'modules', 'convertir', 'convertir.js'), 'utf8'), 'INTEGRITE')]);
 if (!tableSw.size) erreur('table EMPREINTES introuvable dans sw.js');
-for (const [url, sri] of tableSw) if (tablePdfjs.get(url) !== sri) erreur(`EMPREINTES (sw.js) diffère de INTEGRITE (commun/pdfjs.js) pour ${url}`);
+for (const [url, sri] of tablesApp) if (tableSw.get(url) !== sri) erreur(`INTEGRITE (pdfjs.js, convertir.js) absente ou différente dans EMPREINTES (sw.js) : ${url}`);
+for (const [url, sri] of tableSw) if (tablesApp.get(url) !== sri) erreur(`EMPREINTES (sw.js) absente de INTEGRITE (pdfjs.js, convertir.js) ou différente : ${url}`);
 
 // Tout script .js venant d'un CDN (dans la page ou le service worker) a une
 // empreinte : sinon il pourrait s'exécuter sans vérification

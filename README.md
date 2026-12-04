@@ -168,7 +168,7 @@ Les **images** des documents sont enregistrées à côté du Markdown, dans `ima
 - **Markdown → Word / PDF** : les notes de bas de page restent du texte (`[^1]` et `[^1]: …`) ; une image distante (adresse `https://…`) n'est pas téléchargée, seul son texte alternatif est gardé. Les `.docx` produits (25 essais, dont 20 tirés de vrais documents) s'ouvrent dans Word 16 (build 20326) sans être signalés endommagés ; LibreOffice n'a pas été essayé. Notes de bas de page : appels et textes gardés en texte (`[^1]`). Le PDF passe par la fenêtre d'impression, à valider soi-même.
 - **Images `.emf` / `.wmf`** (fréquentes dans les documents Office anciens) : extraites telles quelles, mais la plupart des lecteurs Markdown ne les affichent pas.
 - **Images animées** : un GIF, un APNG ou un WebP animé réencodé perd son animation : une seule image fixe est conservée (avis affiché ; pour un APNG, le navigateur peut garder une image de couverture distincte de l'animation) ; un AVIF animé n'est pas détecté, il est réencodé sans avis.
-- **Première visite** : une connexion internet est nécessaire pour télécharger les composants de l'outil (environ 3 Mo, une seule fois), plus environ 5 Mo au premier usage de l'OCR. Tout reste ensuite disponible hors ligne.
+- **Première visite** : une connexion internet est nécessaire pour télécharger les composants de l'outil (environ 3 Mo, une seule fois), plus environ 5 Mo au premier usage de l'OCR. Tout reste ensuite disponible hors ligne. Après une mise à jour de l'outil, le moteur OCR est recopié dans le nouveau cache (après vérification de son empreinte) ; les données de langue, qui n'ont pas encore d'empreinte (prévu), sont relues par Tesseract depuis son propre cache.
 
 ---
 

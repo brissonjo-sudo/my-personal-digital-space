@@ -140,3 +140,46 @@ test('CSP : cdnjs et SheetJS limités aux fichiers chargés ; jsDelivr inchangé
   expect(await essai('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')).toBe('bloqué');   // chargé par fetch + blob:, pas par balise
   expect(await essai('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/autre.js')).toBe('bloqué');
 });
+
+// ---- D1 : le moteur OCR (empreintes connues) survit à un changement de VERSION ----
+
+test('un changement de VERSION recopie les vrais fichiers du moteur OCR (Tesseract 7.0.0), pas les données de langue', async ({ page, context }) => {
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  const [urls, langue] = await page.evaluate(() => [Object.keys(INTEGRITE).filter(u => u.includes('tesseract')), OCR.langues + '/fra.traineddata.gz']);
+  expect(urls).toHaveLength(4);   // tesseract.min.js, worker.min.js, deux tesseract-core*.wasm.js
+  const r = await sw.evaluate(async ([c, urls, langue]) => {
+    const courant = await caches.open(c), vieux = await caches.open('mpds-v0');
+    for (const u of urls) { await courant.delete(u); await vieux.put(u, await fetch(u)); }
+    await vieux.put(langue, new Response('donnees'));   // aucune empreinte : non recopiée
+    self.dispatchEvent(new ExtendableEvent('activate'));
+    for (let i = 0; i < 100 && (await caches.keys()).includes('mpds-v0'); i++) await new Promise(r => setTimeout(r, 100));
+    return { vieux: (await caches.keys()).includes('mpds-v0'), moteur: await Promise.all(urls.map(async u => !!(await courant.match(u)))), langue: !!(await courant.match(langue)) };
+  }, [CACHE, urls, langue]);
+  expect(r).toEqual({ vieux: false, moteur: [true, true, true, true], langue: false });
+});
+
+// ---- D2 : le cache d'une version naît vide ----
+
+test('l\'installation repart d\'un cache vide : un poison posé d\'avance dans le cache de la version est écarté', async ({ page, context }) => {
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  const r = await sw.evaluate(async c => {
+    const cache = await caches.open(c);
+    const cibles = (await cache.keys()).map(k => k.url).filter(u => /(pdf-lib\.min\.js|commun\/coeur\.js|icone\.svg)$/.test(u));
+    for (const u of cibles) await cache.put(u, new Response('POISON'));
+    const attente = ExtendableEvent.prototype.waitUntil; let p;
+    ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
+    self.dispatchEvent(new ExtendableEvent('install')); await p;   // installation (relancée sur le même cache)
+    ExtendableEvent.prototype.waitUntil = attente;
+    const apres = await caches.open(c);
+    const empoisonnees = [];
+    for (const k of await apres.keys()) if ((await (await apres.match(k)).clone().text()).slice(0, 6) === 'POISON') empoisonnees.push(k.url);
+    return { cibles: cibles.length, empoisonnees, total: (await apres.keys()).length };
+  }, CACHE);
+  expect(r.cibles).toBe(3);
+  expect(r.empoisonnees).toEqual([]);
+  expect(r.total).toBeGreaterThan(50);   // reconstitué
+  await page.reload();   // l'application repart du cache neuf
+  await ouvrirApp(page);
+});

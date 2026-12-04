@@ -97,14 +97,24 @@ const PRECACHES = new Set([...PRECACHE, ...PRECACHE_OPTIONNEL].map(u => new URL(
 // OCR, lecture HEIC (et pdf-lib, déjà précachée : filet de sécurité) : mis en cache à la volée (voir le gestionnaire
 // fetch) au premier usage, pas au préchargement
 const NPM = 'https://cdn.jsdelivr.net/npm';
-// Empreintes des fichiers chargés à la demande, copie de la table INTEGRITE de commun/pdfjs.js (tests/verifier-cdn.js
-// compare les deux). La migration ne recopie un fichier que s'il y figure et lui correspond. Pas d'empreinte, pas de
-// migration : l'OCR (Tesseract, données de langue), sans empreinte avant la PR 7, est retéléchargé.
+// Empreintes des fichiers chargés par script, copie des tables INTEGRITE de commun/pdfjs.js et de modules/convertir/convertir.js
+// (tests/verifier-cdn.js exige l'égalité). La migration ne recopie un fichier que s'il y figure et lui correspond, et la lecture
+// « cache d'abord » vérifie les mêmes fichiers. Seules les données de langue de l'OCR (fra.traineddata.gz) n'ont pas d'empreinte :
+// elles ne sont pas migrées ; Tesseract les relit depuis son propre cache (IndexedDB) et la PR 7 leur donnera une empreinte.
 const EMPREINTES = {
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js': 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2',
   'https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js': 'sha384-BcRbGROz3cx4LSKcOw2L5YxAxiJPWIEmXRMrYbXu87aSiU5uMQ4qB9v8FEjrBhhq',
   'https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js': 'sha384-DDYDxilZ1LlqPSbaRHlrwh12h+3fUewuQj7HjscrZIWt5bGyQ+n0DHtIoZE3i3zU',
   'https://cdn.jsdelivr.net/npm/libheif-js@1.23.5/libheif-wasm/libheif-bundle.js': 'sha384-QYMUACFeOR9DQlmZGsI+VXolKAMA0hYyiOXLSyd8o5rgrg9L+aKyRZCiiY7RNhPF',
+  'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js': 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT',
+  'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js': 'sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs',
+  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js': 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js': 'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js': 'sha384-iUyp1FxLBc4DYaSwxT1/G6elMdSh3vvQffNSmMiySoXDpk2XfS9ZcM4RjPSiqiw3',
+  'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0/tesseract-core-simd-lstm.wasm.js': 'sha384-1PHRxr8cs/w6IDh6HZYHEHS+Li9cfjahWYKnioD1xvjs7wZD20qpwhD2+ZvhDmHU',
+  'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0/tesseract-core-lstm.wasm.js': 'sha384-ljppwjVnA7rpAU/v9enQiR6pXDStaEAYw9I+7ddiEynJcmDNnjHCmcvizBeO3cSA',
 };
+
 
 // La réponse correspond-elle à l'une des empreintes sha384 de `integrity` (format de l'attribut integrity) ?
 // shortcut: seul sha384 est employé par l'application ; sans empreinte sha384, il n'y a rien à vérifier (vrai).
@@ -132,6 +142,9 @@ async function remplir(cache) {
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
+    // Le cache de cette version naît vide : tout ce qu'il contient avant l'installation (posé d'avance par une page de même
+    // origine) est illégitime, et remplir ne comble que les manques.
+    await caches.delete(VERSION);
     await remplir(await caches.open(VERSION));
     await self.skipWaiting();
   })());
@@ -140,9 +153,9 @@ self.addEventListener('install', event => {
 // L'ancien outil (convert-to-markdown) partage l'origine github.io : ne jamais
 // toucher à ses caches, seulement aux anciennes versions des nôtres.
 // Les fichiers mis en cache au premier usage (HEIC, marked, pdf-lib) ne sont pas dans le précache :
-// on les recopie avant la suppression, sinon l'écriture de PDF hors-ligne échouerait après chaque mise à jour.
-// Seuls sont recopiés ceux dont l'empreinte est connue (EMPREINTES) et conforme : une entrée empoisonnée ne
-// passe pas d'une version à l'autre. Les fichiers de l'OCR, sans empreinte, sont retéléchargés.
+// on les recopie avant la suppression, sinon l'écriture de PDF et l'OCR hors-ligne échoueraient après chaque mise à jour.
+// Seuls sont recopiés ceux dont l'empreinte est connue (EMPREINTES : bibliothèques et moteur OCR) et conforme : une entrée
+// empoisonnée ne passe pas d'une version à l'autre. Les données de langue de l'OCR, sans empreinte, ne sont pas recopiées.
 // Une copie qui échoue (quota…) laisse l'ancien cache en place : la migration est reprise à la navigation suivante (voir fetch).
 // toutes : à l'activation, toute autre version ; à la navigation, seulement les plus anciennes (l'ancien worker
 // ne doit pas vider le cache d'une version plus récente en cours d'installation). Nom non numérique : NaN, non touché.
