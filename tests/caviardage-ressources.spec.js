@@ -260,12 +260,13 @@ test('apparence d\'annotation illisible : le refus le dit (et non « le contenu 
   expect(r.ext.avis.join(' ')).toContain('l\'apparence d\'une annotation ne peut pas être lue');
 });
 
-test('formulaire de la page retirée accroché à /PieceInfo ou /OC (clés qui ne dessinent rien) : caviardage refusé, image absente de l\'extraction', async ({ page }) => {
+test('formulaire de la page retirée accroché à /PieceInfo (retiré de la copie) ou /OC (clé qui ne dessine rien) : jamais dans le fichier, caviardage refusé pour /OC', async ({ page }) => {
   for (const n of ['pieceInfo', 'ocPerso']) {
     const r = await exporter(page, n);
     expect(r.orig).toBe(true);
-    expect([n, r.cav.erreur]).toEqual([n, expect.stringContaining('Caviardage impossible à garantir')]);
-    expect([n, r.ext.fuite]).toEqual([n, false]);
+    // /PieceInfo d'un objet retenu est retiré avant la copie : rien à refuser ; /OC reste, le flux qu'il tire fait refuser
+    expect([n, r.cav.erreur]).toEqual([n, n === 'pieceInfo' ? undefined : expect.stringContaining('Caviardage impossible à garantir')]);
+    expect([n, r.ext.fuite === true]).toEqual([n, false]);   // extraction : refusée (sans fuite) ou propre
   }
 });
 

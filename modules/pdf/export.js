@@ -48,10 +48,34 @@
   // (/Dest, /A), un widget (/P, /Parent) ou un article (/B) des pages gardées pointe vers elle.
   // On retire donc des pages gardées (dans la copie lue, jetée ensuite) toute entrée qui atteint une
   // page non gardée ou l'arbre des pages. Les liens vers les pages gardées restent (voir la copie).
-  function isoler(lecteur, gardees, caviarde, avis, nom) {
+  // Annotations qui portent un fichier, un son, une vidéo ou un média riche : retirées des pages gardées (leur fichier voyagerait avec elles).
+  // Actions : seules /GoTo et /URI restent (sans chaîne /Next) ; /AA, /Launch, JavaScript, /SubmitForm, /GoToR… sont retirés. perdus : reçoit ce qui disparaît.
+  const ANNOTS_RETIREES = ['/FileAttachment', '/Sound', '/Movie', '/RichMedia', '/3D', '/Screen'];
+  const CLES_JOINTES = ['FS', 'EF', 'RichMediaContent', 'Sound', 'Movie', '3DD', 'AF'];
+  const ACTIONS_SURES = ['/GoTo', '/URI'];
+  function isoler(lecteur, gardees, caviarde, avis, nom, perdus) {
     const { PDFDict, PDFArray, PDFRef, PDFName, PDFStream } = PDFLib, ctx = lecteur.context;
     const garde = new Map(gardees.map(i => [lecteur.getPage(i).ref, i]));   // page → numéro (base 0) dans la source
     const TYPE = PDFName.of('Type'), SUBTYPE = PDFName.of('Subtype'), RECT = PDFName.of('Rect'), INTERDITS = ['/Page', '/Pages', '/Catalog'];
+    // avant tout le reste : une annotation retirée ne doit plus être « sur une page gardée » (un /Parent ou /Popup la ramènerait)
+    for (const ref of garde.keys()) {
+      const page = ctx.lookup(ref), a = page.lookup(PDFName.of('Annots'));
+      if (!(a instanceof PDFArray)) continue;
+      const restes = a.asArray().filter(x => {
+        const d = ctx.lookup(x), st = d instanceof PDFDict ? String(d.get(SUBTYPE)) : '';
+        if (ANNOTS_RETIREES.includes(st)) perdus.add(st === '/FileAttachment' ? 'les fichiers joints aux annotations' : 'les annotations de son, de vidéo, 3D et de média riche');
+        return !ANNOTS_RETIREES.includes(st);
+      });
+      if (restes.length < a.size()) page.set(PDFName.of('Annots'), ctx.obj(restes));
+    }
+    const actif = d => {   // page ou annotation
+      const A = PDFName.of('A'), a = d.lookup(A);
+      if (d.has(PDFName.of('AA'))) { d.delete(PDFName.of('AA')); perdus.add('les actions et scripts'); }
+      if (!d.has(A)) return;
+      if (a instanceof PDFDict && ACTIONS_SURES.includes(String(a.get(PDFName.of('S'))))) {
+        if (a.has(PDFName.of('Next'))) { a.delete(PDFName.of('Next')); perdus.add('les actions et scripts'); }
+      } else { d.delete(A); perdus.add('les actions et scripts'); }
+    };
     // annotations des pages gardées (références)
     const sur = new Set();
     for (const ref of garde.keys()) { const a = ctx.lookup(ref).lookup(PDFName.of('Annots')); if (a instanceof PDFArray) a.asArray().forEach(x => sur.add(x)); }
@@ -81,7 +105,10 @@
       const page = ctx.lookup(ref), annots = page.lookup(PDFName.of('Annots'));
       if (annots instanceof PDFArray) for (const a of annots.asArray()) {
         const d = ctx.lookup(a);
-        if (d instanceof PDFDict) nettoyer(d, ['/Subtype', '/Rect']);
+        if (!(d instanceof PDFDict)) continue;
+        actif(d);
+        for (const k of CLES_JOINTES) if (d.has(PDFName.of(k))) { d.delete(PDFName.of(k)); perdus.add('les fichiers joints aux annotations'); }
+        nettoyer(d, ['/Subtype', '/Rect']);
       }
       try { MPDS.pdfRessources.filtrerPage(ctx, page, faits); }   // ressources : copies filtrées (ressources.js)
       catch (err) {
@@ -93,7 +120,9 @@
       }
       page.delete(PDFName.of('B'));   // perles d'articles : les fils ne sont pas recopiés, et une perle sans /P tire la page retirée
       // métadonnées propres à la page : orphelines après coup, mais pdf-lib écrit tous les objets du contexte
-      if (caviarde) for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) page.delete(PDFName.of(cle));
+      for (const cle of ['Metadata', 'PieceInfo', 'Thumb']) page.delete(PDFName.of(cle));
+      actif(page);
+      if (page.has(PDFName.of('AF'))) { page.delete(PDFName.of('AF')); perdus.add('les pièces jointes'); }
       nettoyer(page, ['/Parent', '/Annots', '/Contents', '/Resources']);   // /Parent : retiré par copyPages lui-même
     }
   }
@@ -142,11 +171,13 @@
     const reglages = options.trame && { dpi: options.trame.dpi, qualite: options.trame.qualite, verbe: 'convertie en image' };
     const trame = p => !!reglages || p.annots.some(a => a.type === 'caviar'), caviarde = pages.some(trame);
     const valeurs = new Map(pages.map(p => [p.source, new Map(p.source.valeurs || [])]));
-    const { PDFDocument, PDFDict, PDFName, PDFObjectCopier, PDFPage, degrees } = await bibliotheque();
+    const { PDFDocument, PDFDict, PDFArray, PDFName, PDFObjectCopier, PDFPage, degrees } = await bibliotheque();
     const polices = new Map();
     const sortie = await PDFDocument.create();
     const copies = new Map();    // page du modèle → page copiée
     const perdus = new Set();    // éléments du document que l'export ne recopie pas
+    const avisSource = new Set();   // avertissements propres à la source (protection, signature)
+    const calques = [], calquesOff = [];   // /OCProperties du fichier produit : calques des pages gardées, et ceux qui sont à OFF
     for (const src of new Set(pages.map(p => p.source))) {
       let lecteur;
       try {
@@ -159,8 +190,11 @@
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
       const gardees = miennes.map(p => p.index);
       MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees);   // formulaire rempli puis aplati
-      isoler(lecteur, gardees, caviarde, avis, src.nom);
+      isoler(lecteur, gardees, caviarde, avis, src.nom, perdus);
       const cat = lecteur.catalog;
+      let info = {}; try { info = (await src.doc.getMetadata()).info || {}; } catch { /* source sans PDF.js : pas d'avis */ }
+      if (info.EncryptFilterName) avisSource.add('La protection du fichier (mot de passe propriétaire, restrictions d\'usage) n\'est pas conservée.');
+      if (info.IsSignaturesPresent) avisSource.add('Le document porte une signature électronique : elle ne sera plus valide dans le fichier exporté.');
       if (cat.has(PDFName.of('Outlines'))) perdus.add('les signets');
       if (cat.has(PDFName.of('StructTreeRoot'))) perdus.add("le balisage d'accessibilité");
       const noms = cat.lookup(PDFName.of('Names'));
@@ -175,6 +209,17 @@
         const ref = copieur.copy(lecteur.getPage(p.index).ref);
         copies.set(p, PDFPage.of(sortie.context.lookup(ref), ref, sortie));
       }
+      // Calques : copiés avec le même copieur, seulement ceux que les pages gardées utilisent (déjà copiés) ; l'état OFF est conservé
+      // (sans cela, un calque caché devient visible). shortcut : /Order, /RBGroups, /AS et les configurations alternatives ne sont pas recopiés.
+      const oc = cat.lookup(PDFName.of('OCProperties')), refs = (dic, cle) => { const a = dic instanceof PDFDict && dic.lookup(PDFName.of(cle)); return a instanceof PDFArray ? a.asArray() : []; };
+      if (oc instanceof PDFDict) {
+        const conf = oc.lookup(PDFName.of('D')), off = refs(conf, 'OFF'), on = refs(conf, 'ON'), base = conf instanceof PDFDict && String(conf.lookup(PDFName.of('BaseState')));
+        for (const r of refs(oc, 'OCGs').filter(x => copieur.traversedObjects.has(x))) {
+          const n = copieur.traversedObjects.get(r);
+          calques.push(n);
+          if (base === '/OFF' ? !on.includes(r) : off.includes(r)) calquesOff.push(n);
+        }
+      }
     }
     for (const [k, p] of pages.entries()) {
       if (trame(p)) { await pageTrame(sortie, p, polices, avis, 'Page ' + (k + 1), reglages); continue; }
@@ -184,17 +229,23 @@
       sortie.addPage(c);
       await aplatir(sortie, c, p.annots || [], polices);
     }
-    // Garde-fou indépendant du filtrage : aucune image du fichier que le contenu d'une page n'atteigne (ressources.js)
-    if (caviarde) {
+    if (calques.length) sortie.catalog.set(PDFName.of('OCProperties'), sortie.context.obj({ OCGs: calques, D: { BaseState: 'ON', OFF: calquesOff } }));
+    // Garde-fou indépendant du filtrage : tout flux du fichier doit être justifié par une page (ressources.js). Dès qu'une page d'une
+    // source est retirée (caviardage, extraction, suppression), ses ressources ne doivent pas rester : les replis « garder en cas de doute » sont refusés.
+    const retire = [...new Set(pages.map(p => p.source))].some(s => s.doc && new Set(pages.filter(p => p.source === s).map(p => p.index)).size < s.doc.numPages);
+    if (caviarde || retire) {
       await sortie.flush();   // les images incorporées à l'instant (signature, tampon) existent dans le contexte
-      const o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());
-      const orphelins = [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire')].filter(Boolean);
-      if (orphelins.length) throw new Error('Caviardage impossible à garantir : le fichier contiendrait ' + orphelins.join(' et ') + ' qu\'aucune page n\'affiche. Export refusé.');
+      let o;
+      try { o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages()); }
+      catch (err) { if (caviarde || !(err instanceof MPDS.pdfRessources.Illisible)) throw err; o = null; }   // contenu illisible sans caviardage : déjà signalé par isoler
+      const orphelins = o ? [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire'), o.autres && o.autres + (o.autres > 1 ? ' autres flux' : ' autre flux')].filter(Boolean) : [];
+      if (orphelins.length) throw new Error((caviarde ? 'Caviardage' : 'Retrait de pages') + ' impossible à garantir : le fichier contiendrait ' + orphelins.join(' et ') + ' qu\'aucune page n\'affiche. Export refusé.');
     }
     // Garde-fou de confidentialité : aucune page hors de celles demandées ne doit voyager dans le fichier
     const TYPE = PDFName.of('Type');
     const n = sortie.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFDict && String(o.get(TYPE)) === '/Page').length;
     if (n !== pages.length) throw new Error('le fichier contiendrait ' + n + ' pages au lieu de ' + pages.length + ' (référence vers une page retirée).');
+    avisSource.forEach(a => avisFichier.push(a));
     if (perdus.size) { const l = [...perdus]; avisFichier.push('Non conservés dans le fichier exporté : ' + (l.length > 1 ? l.slice(0, -1).join(', ') + ' et ' : '') + l[l.length - 1] + '.'); }
     const octets = await sortie.save();
     // Caviardage : le fichier produit est relu (pages caviardées sans texte ; termes recherchés encore lisibles signalés)

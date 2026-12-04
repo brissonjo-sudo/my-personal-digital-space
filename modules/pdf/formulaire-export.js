@@ -99,8 +99,11 @@
     for (const champ of champs) avertirWinAnsi(form, champ, src, avis, refs);
     form.updateFieldAppearances();
     const perdus = new Set();
+    const { PDFSignature, PDFName } = PDFLib;
     for (const champ of champs) {
-      for (const w of champ.acroField.getWidgets()) {
+      // signature signée : son apparence n'est pas aplatie (elle ne serait plus qu'une image, sans valeur) ; le champ est retiré, export.js avertit
+      const signe = champ instanceof PDFSignature && champ.acroField.dict.has(PDFName.of('V'));
+      for (const w of signe ? [] : champ.acroField.getWidgets()) {
         try { form.flattenWidgetOntoPage(form.findWidgetPage(w), w, form.findWidgetAppearanceRef(champ, w)); }
         catch { if (montrait(form, champ, w)) perdus.add(champ.getName()); }
       }
