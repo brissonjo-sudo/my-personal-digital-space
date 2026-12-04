@@ -6,12 +6,27 @@
 // Publie MPDS.pdfCoffre.{ disponible(), existe(), enregistrer(sig, phrase), ouvrir(phrase), oublier() }.
 (() => {
   'use strict';
-  const CLE = 'mpds-signature', ITERATIONS = 600000, PHRASE_MIN = 10;
+  const CLE = 'mpds-signature', ITERATIONS = 600000;
   const PNG = 'data:image/png;base64,', MAX_URL = 8 * 1024 * 1024, MAX_COTE = 4000;
   const enc = new TextEncoder(), dec = new TextDecoder();
   const b64 = o => { let s = ''; for (const x of o) s += String.fromCharCode(x); return btoa(s); };
   const octets = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const echec = texte => Object.assign(new Error(texte), { name: 'Coffre' });
+
+  // Robustesse de la phrase, contrôlée à l'enregistrement seulement (une ancienne phrase reste utilisable à l'ouverture) :
+  // 16 caractères au moins, ou 4 mots d'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.
+  const REGLE = '16 caractères au moins, ou 4 mots d\'au moins 3 lettres';
+  const COURANTS = new Set(['azertyuiop', 'azertyuiopqsdfgh', 'azertyuiopqsdfghjklm', 'azertyuiop123', 'azerty', 'azerty123', 'azertyazerty',
+    'qwertyuiop', 'qwertyuiopasdfgh', 'qwertyuiopasdfghjkl', 'qwerty', 'qwerty123', 'motdepasse', 'motdepasse1', 'motdepasse123',
+    'motdepasse1234', 'motdepasse12345', 'password', 'password1', 'password123', 'passw0rd', 'iloveyou', 'jetaime', 'jetaime123',
+    'bonjour', 'bonjour123', 'soleil', 'soleil123', 'signature', 'masignature', 'abcdefghij', 'abcdefghijklmnop', '0123456789',
+    '0123456789abcdef', '123456', '1234567', '12345678', '123456789', '1234567890', '1234567890123456', '12345678901234567890']);
+  const faible = phrase => {
+    const mots = phrase.split(/\s+/).filter(m => [...m].filter(c => /\p{L}/u.test(c)).length >= 3).length;
+    if ([...phrase].length < 16 && mots < 4) return true;
+    const k = phrase.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return /^(.)\1*$/su.test(phrase) || COURANTS.has(k) || COURANTS.has(k.replace(/\s+/g, ''));
+  };
 
   const disponible = () => {
     try { return !!(crypto.subtle && window.localStorage); } catch { return false; }   // stockage bloqué, ou hors contexte sécurisé
@@ -33,7 +48,7 @@
   }
 
   async function enregistrer(sig, phrase) {
-    if (typeof phrase !== 'string' || [...phrase].length < PHRASE_MIN) throw echec('Phrase secrète trop courte : ' + PHRASE_MIN + ' caractères au moins.');
+    if (typeof phrase !== 'string' || faible(phrase)) throw echec('Phrase secrète trop faible : ' + REGLE + ' ; ni un seul caractère répété, ni un mot de passe courant.');
     if (!valide(sig)) throw echec('Signature invalide.');
     const sel = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
     const clair = enc.encode(JSON.stringify({ url: sig.url, w: sig.w, h: sig.h }));
@@ -61,5 +76,5 @@
 
   const oublier = () => { try { localStorage.removeItem(CLE); } catch { /* stockage bloqué : rien à effacer */ } };
 
-  MPDS.pdfCoffre = { disponible, existe, enregistrer, ouvrir, oublier, PHRASE_MIN };
+  MPDS.pdfCoffre = { disponible, existe, enregistrer, ouvrir, oublier, REGLE };
 })();

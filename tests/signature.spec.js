@@ -360,7 +360,7 @@ test('signature enregistrée : chiffrée sur l\'appareil, retrouvée après rech
 test('signature enregistrée : phrase trop courte ou mal confirmée refusée, rien d\'enregistré ni de posé', async ({ page }) => {
   await ouvrir(page);
   await signerEtGarder(page, 'court');
-  await expect(dialogue(page).getByRole('alert')).toHaveText('Phrase secrète trop courte : 10 caractères au moins.');
+  await expect(dialogue(page).getByRole('alert')).toHaveText('Phrase secrète trop faible : 16 caractères au moins, ou 4 mots d\'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.');
   await page.locator('#pdf-sig-phrase').fill(PHRASE);
   await page.locator('#pdf-sig-phrase2').fill(PHRASE + 'x');
   await bouton(page, 'Valider').click();
@@ -661,3 +661,50 @@ for (const R of [90, 180, 270]) {
     expect(basDroite, 'rien en bas à droite').toBeGreaterThan(700);
   });
 }
+
+// ---- Robustesse de la phrase secrète : contrôle à l'enregistrement seulement ----
+const SIG_TEST = { url: 'data:image/png;base64,iVBORw0KGgo=', w: 10, h: 10 };
+const essaiEnregistrer = (page, phrases) => page.evaluate(async ([sig, phrases]) => {
+  const r = {};
+  for (const p of phrases) { try { await MPDS.pdfCoffre.enregistrer(sig, p); r[p] = 'accepté'; } catch (e) { r[p] = e.message; } }
+  return r;
+}, [SIG_TEST, phrases]);
+const REFUS_FAIBLE = 'Phrase secrète trop faible : 16 caractères au moins, ou 4 mots d\'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.';
+
+test('coffre : phrases faibles refusées (courte, caractère répété, mot de passe courant), phrases solides acceptées', async ({ page }) => {
+  await ouvrirApp(page);
+  const refusees = ['azertyuiop', 'aaaaaaaaaa', 'abcdefghijklmno', 'aaaaaaaaaaaaaaaaaaaa', '                    ',
+    'azertyuiopqsdfgh', 'AZERTYUIOPQSDFGH', '1234567890123456', 'un de la le va', 'ab cd ef gh ij'];
+  const r = await essaiEnregistrer(page, refusees);
+  for (const p of refusees) expect(r[p], JSON.stringify(p)).toBe(REFUS_FAIBLE);
+  expect(await coffreBrut(page)).toBeNull();                 // rien d'enregistré
+  const ok = ['cheval correct agrafe', 'ail mer feu eau', 'Zéphyr 7 balcon rouge'];   // 16+ caractères, ou 4 mots de 3 lettres
+  const r2 = await essaiEnregistrer(page, ok);
+  for (const p of ok) expect(r2[p], p).toBe('accepté');
+});
+
+test('coffre : une signature enregistrée avec une ancienne phrase faible reste lisible (aucun contrôle à l\'ouverture)', async ({ page }) => {
+  await ouvrirApp(page);
+  const lu = await page.evaluate(async sig => {
+    // Chiffré tel que l'ancienne version l'écrivait, avec une phrase de 10 caractères
+    const e = new TextEncoder(), b64 = o => btoa(String.fromCharCode(...o)), phrase = 'azertyuiop';
+    const sel = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const base = await crypto.subtle.importKey('raw', e.encode(phrase), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: sel, iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, e.encode(JSON.stringify(sig))));
+    localStorage.setItem('mpds-signature', JSON.stringify({ v: 1, iterations: 600000, sel: b64(sel), iv: b64(iv), donnees: b64(c) }));
+    return MPDS.pdfCoffre.ouvrir(phrase);
+  }, SIG_TEST);
+  expect(lu).toEqual(SIG_TEST);
+});
+
+test('coffre : la fenêtre dit la règle et refuse une phrase faible avec le même message', async ({ page }) => {
+  await ouvrir(page);
+  await ouvrirModale(page);
+  await page.locator('#pdf-sig-garder').check();
+  await expect(dialogue(page).locator('label', { hasText: '16 caractères au moins, ou 4 mots' })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await signerEtGarder(page, 'azertyuiop');
+  await expect(dialogue(page).getByRole('alert')).toHaveText(REFUS_FAIBLE);
+  expect(await coffreBrut(page)).toBeNull();
+});

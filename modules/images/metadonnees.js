@@ -1,7 +1,7 @@
 // Module Images — métadonnées : reconnaît le format d'après les premiers octets et retire, SANS
 // réencoder, tout ce qui n'est pas nécessaire à l'affichage d'un JPEG ou d'un PNG (liste blanche) :
 // EXIF (position GPS, appareil, dates), XMP, IPTC, commentaires, images ou vidéo cachées après la fin.
-// Seule l'orientation EXIF est conservée (EXIF minimal réécrit), pour qu'une photo reste droite.
+// Le profil de couleur ICC est gardé sans l'appareil ni la date. Seule l'orientation EXIF est conservée (EXIF minimal réécrit), pour qu'une photo reste droite.
 // Structure inattendue : refus (erreur name 'Image'), jamais de fichier tronqué en silence.
 // Publie MPDS.imgMeta.{ format(octets), nettoyer(octets, format), animee(octets, format) }.
 (() => {
@@ -36,7 +36,7 @@
   // ---- JPEG ----
   // Segments gardés : tables et trames (C0-CF : SOF, DHT, DAC), DQT, DNL, DRI, DHP, EXP, balayages ;
   // parmi les APPn, seulement JFIF (APP0) et Adobe (APP14, couleurs CMJN) réduits à leur en-tête fixe (vignette et
-  // octets ajoutés derrière retirés), et le profil de couleur ICC (APP2) tel quel.
+  // octets ajoutés derrière retirés), et le profil de couleur ICC (APP2), débarrassé de ce qui identifie l'appareil.
   const technique = m => (m >= 0xC0 && m <= 0xCF) || (m >= 0xDB && m <= 0xDF);
   const appGarde = (m, d) => m === 0xE2 && commence(d, 'ICC_PROFILE\0');
   function nomSegment(m, d) {
@@ -70,7 +70,7 @@
   }
 
   function jpeg(o) {
-    const garde = [o.subarray(0, 2)], retires = new Set(), info = { orientation: 1, gps: false };
+    const garde = [o.subarray(0, 2)], retires = new Set(), info = { orientation: 1, gps: false }, icc = [];
     const illisible = () => echec('Structure JPEG inattendue : image non modifiée.');
     let p = 2;
     for (;;) {
@@ -104,13 +104,15 @@
           garde.push(court);
         }
         if (!court || d.length > n || (jfif && (d[12] || d[13]))) retires.add(jfif ? 'vignette ou données ajoutées (JFIF)' : 'données ajoutées (Adobe)');
-      } else if (technique(m) || appGarde(m, d)) garde.push(o.subarray(p, fin));
+      } else if (technique(m)) garde.push(o.subarray(p, fin));
+      else if (appGarde(m, d)) { const c = o.slice(p, fin); garde.push(c); icc.push(c); }   // copie : nettoyée plus bas
       else if ((m >= 0xE0 && m <= 0xEF) || m === 0xFE) {
         if (m === 0xE1 && commence(d, 'Exif\0') && !info.app1) { info.app1 = true; lireExif(d.subarray(6), info); }   // seul le premier APP1 Exif compte
         retires.add(nomSegment(m, d));
       } else throw illisible();
       p = fin;
     }
+    iccJpeg(icc, garde, retires);
     // Photo tournée par son EXIF (portrait de téléphone) : un EXIF minimal ne gardant QUE l'orientation est
     // réécrit, après JFIF s'il existe, pour que la photo reste droite sans réencodage
     if (info.orientation !== 1) garde.splice(garde[1] && garde[1][1] === 0xE0 ? 2 : 1, 0, exifOrientation(info.orientation));
@@ -120,8 +122,146 @@
   const exifOrientation = v => new Uint8Array([0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0,
     0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, v, 0, 0, 0, 0, 0, 0]);
 
+  // ---- Profil ICC (JPEG APP2, PNG iCCP) ----
+  // Gardé pour les couleurs, mais l'en-tête et deux balises disent quel appareil l'a produit : on y met des zéros, sans changer ni
+  // tailles ni positions (les données de couleur ne sont pas touchées) : date (octets 24-35), fabricant et modèle (48-55),
+  // créateur (80-83), identifiant (84-99), et le texte des balises dmnd / dmdd (le type et la taille restent).
+  // shortcut : la balise « desc » (description libre) est gardée, elle sert à nommer le profil ; à effacer si un profil d'appareil y met son modèle.
+  // Un profil de moins de 128 octets (en-tête incomplet) n'est pas reconnu comme tel : gardé tel quel.
+  const MSG_ICC = 'profil couleur (appareil, date)';
+  const u32 = (p, i) => ((p[i] << 24) | (p[i + 1] << 16) | (p[i + 2] << 8) | p[i + 3]) >>> 0;
+  function effacerIcc(p) {   // modifie p (Uint8Array, profil entier) ; true si quelque chose a été effacé
+    let change = false;
+    const zero = (a, b) => { for (let i = a; i < b && i < p.length; i++) if (p[i]) { p[i] = 0; change = true; } };
+    if (p.length < 132) return false;
+    for (const [a, b] of [[24, 36], [48, 56], [80, 100]]) zero(a, b);
+    for (let k = 0, n = u32(p, 128); k < n && 144 + 12 * k <= p.length; k++) {
+      const e = 132 + 12 * k, sig = ascii(p, e, 4);
+      if (sig === 'dmnd' || sig === 'dmdd') zero(u32(p, e + 4) + 8, u32(p, e + 4) + u32(p, e + 8));
+    }
+    return change;
+  }
+
+  // JPEG : un profil est découpé en segments APP2 « ICC_PROFILE\0 », numéro, total, morceau. Chaque profil (suite de segments 1 à n) est
+  // recollé, nettoyé, remis en place. Une suite incohérente et tout ce qui la suit sont retirés, jamais gardés sans nettoyage.
+  function iccJpeg(segments, garde, retires) {
+    for (let i = 0; i < segments.length;) {
+      const n = segments[i][17], profil = segments.slice(i, i + n);
+      if (!(n >= 1 && profil.length === n && profil.every((c, k) => c.length >= 18 && c[16] === k + 1 && c[17] === n))) {
+        for (const c of segments.slice(i)) garde.splice(garde.indexOf(c), 1);
+        retires.add(MSG_ICC);
+        return;
+      }
+      const tout = assembler(profil.map(c => c.subarray(18)));
+      if (effacerIcc(tout)) {
+        let q = 0;
+        for (const c of profil) { c.set(tout.subarray(q, q + c.length - 18), 18); q += c.length - 18; }
+        retires.add(MSG_ICC);
+      }
+      i += n;
+    }
+  }
+
+  // PNG : iCCP = nom du profil (en clair), 0, méthode 0, profil compressé (zlib). Le nom devient « ICC » et le profil nettoyé est
+  // recompressé sans compression (blocs « stockés ») : il n'y a pas de compresseur synchrone. Illisible : bloc retiré.
+  const TABLE_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = b => { let c = -1; for (const x of b) c = TABLE_CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+  const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DE = Array.from({ length: 30 }, (_, i) => i < 4 ? 0 : (i >> 1) - 1);
+  const DB = DE.map((_, i) => 1 + DE.slice(0, i).reduce((s, e) => s + (1 << e), 0));
+  function gonfler(z, max = 8 << 20) {   // flux zlib → octets ; lève une erreur si invalide ou plus grand que max
+    let b = 16;   // position en bits, après l'en-tête zlib
+    const out = [], bit = () => { if ((b >> 3) >= z.length) throw 0; return (z[b >> 3] >> (b++ & 7)) & 1; };
+    const bits = n => { let v = 0; for (let i = 0; i < n; i++) v |= bit() << i; return v; };
+    const table = L => {   // codes de Huffman canoniques : nombre par longueur, symboles dans l'ordre
+      const cnt = new Array(16).fill(0), sym = [], off = new Array(17).fill(0);
+      for (const l of L) cnt[l]++;
+      cnt[0] = 0;
+      for (let i = 1; i < 16; i++) off[i + 1] = off[i] + cnt[i];
+      L.forEach((l, s) => { if (l) sym[off[l]++] = s; });
+      return { cnt, sym };
+    };
+    const lire = t => {
+      let code = 0, first = 0, index = 0;
+      for (let l = 1; l < 16; l++) {
+        code |= bit();
+        const c = t.cnt[l];
+        if (code - c < first) return t.sym[index + code - first];
+        index += c; first = (first + c) << 1; code <<= 1;
+      }
+      throw 0;
+    };
+    const fixe = { lit: table([...Array(144).fill(8), ...Array(112).fill(9), ...Array(24).fill(7), ...Array(8).fill(8)]), dist: table(Array(30).fill(5)) };
+    for (let fin = 0; !fin;) {
+      fin = bit();
+      const type = bits(2);
+      if (type === 0) {
+        b = (b + 7) & ~7;
+        const n = z[b >> 3] | (z[(b >> 3) + 1] << 8);
+        if ((b >> 3) + 4 + n > z.length) throw 0;
+        for (let i = 0; i < n; i++) out.push(z[(b >> 3) + 4 + i]);
+        b += 32 + 8 * n;
+      } else if (type < 3) {
+        let t = fixe;
+        if (type === 2) {
+          const nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4, lg = new Array(19).fill(0), l = [];
+          [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15].slice(0, nc).forEach(i => { lg[i] = bits(3); });
+          const tl = table(lg);
+          while (l.length < nl + nd) {
+            const s = lire(tl);
+            if (s < 16) l.push(s);
+            else { if (s === 16 && !l.length) throw 0; l.push(...Array(s === 16 ? 3 + bits(2) : s === 17 ? 3 + bits(3) : 11 + bits(7)).fill(s === 16 ? l[l.length - 1] : 0)); }
+          }
+          if (l.length > nl + nd) throw 0;
+          t = { lit: table(l.slice(0, nl)), dist: table(l.slice(nl)) };
+        }
+        for (;;) {
+          let s = lire(t.lit);
+          if (s < 256) out.push(s);
+          else if (s === 256) break;
+          else {
+            s -= 257;
+            if (s > 28) throw 0;
+            const len = LB[s] + bits(LE[s]), d = lire(t.dist);
+            if (d > 29) throw 0;
+            const dist = DB[d] + bits(DE[d]);
+            if (dist > out.length) throw 0;
+            for (let i = 0; i < len; i++) out.push(out[out.length - dist]);
+          }
+          if (out.length > max) throw 0;
+        }
+      } else throw 0;
+    }
+    return Uint8Array.from(out);
+  }
+  function zlibStocke(d) {   // blocs « stockés » de 65 535 octets au plus, somme Adler-32 à la fin
+    const m = [new Uint8Array([0x78, 0x01])];
+    let a = 1, s = 0;
+    for (const x of d) { a = (a + x) % 65521; s = (s + a) % 65521; }
+    for (let q = 0; q === 0 || q < d.length; q += 65535) {
+      const n = Math.min(65535, d.length - q);
+      m.push(new Uint8Array([q + n >= d.length ? 1 : 0, n & 255, n >> 8, ~n & 255, (~n >> 8) & 255]), d.subarray(q, q + n));
+    }
+    const ad = u => new Uint8Array([u >>> 24, (u >>> 16) & 255, (u >>> 8) & 255, u & 255]);
+    m.push(ad(s * 65536 + a));
+    return assembler(m);
+  }
+  function iccPng(c) {   // contenu du bloc iCCP → { bloc: Uint8Array (bloc complet) | null, change }
+    try {
+      const z = c.indexOf(0);
+      if (z < 1 || c[z + 1] !== 0) throw 0;
+      const profil = gonfler(c.subarray(z + 2)), change = effacerIcc(profil) || ascii(c, 0, z) !== 'ICC';
+      if (!change) return { bloc: null, change: false };
+      const type = new Uint8Array([0x69, 0x43, 0x43, 0x50]), corps = assembler([type, new Uint8Array([0x49, 0x43, 0x43, 0, 0]), zlibStocke(profil)]);
+      const n = corps.length - 4, crc = crc32(corps);
+      return { bloc: assembler([new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]), corps,
+        new Uint8Array([crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255])]), change: true };
+    } catch { return { bloc: null, change: true, retire: true }; }
+  }
+
   // ---- PNG ----
-  // Blocs gardés : critiques, couleur et rendu (transparence, gamma, profil, HDR, résolution), animation APNG
+  // Blocs gardés : critiques, couleur et rendu (transparence, gamma, profil nettoyé, HDR, résolution), animation APNG
   const GARDES = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'bKGD', 'pHYs',
     'cICP', 'mDCv', 'cLLi', 'acTL', 'fcTL', 'fdAT']);
   const NOMS_PNG = { tEXt: 'texte (auteur, logiciel, commentaire…)', zTXt: 'texte (auteur, logiciel, commentaire…)',
@@ -139,7 +279,11 @@
       premier = false;
       if (type === 'IDAT') avantIdat = false;
       if (type === 'eXIf' && avantIdat && !exifVu) { exifVu = true; lireExif(o.subarray(p + 8, p + 8 + n), info); }   // seul le premier eXIf, avant IDAT, est appliqué
-      if (GARDES.has(type)) garde.push(o.subarray(p, fin));
+      if (type === 'iCCP') {
+        const r = iccPng(o.subarray(p + 8, p + 8 + n));
+        if (r.bloc) garde.push(r.bloc); else if (!r.retire) garde.push(o.subarray(p, fin));
+        if (r.change) retires.add(MSG_ICC);
+      } else if (GARDES.has(type)) garde.push(o.subarray(p, fin));
       else if (o[p + 4] & 0x20) retires.add(NOMS_PNG[type] || 'bloc ' + type);   // bloc auxiliaire (minuscule)
       else throw echec('Bloc PNG indispensable inconnu (' + type + ') : image non modifiée.');
       p = fin;
