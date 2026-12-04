@@ -145,15 +145,15 @@ test('B2 : une clé privée d\'une page, d\'une police, d\'une image ou d\'un fo
 test('B2 : pas de faux refus sur un PDF ordinaire (image à /Metadata, espace ICC, motif, police Type0 à /CIDSet, apparence d\'annotation)', async ({ page }) => {
   const r = await page.evaluate(async () => {
     const { d, ctx, N, S, police, p1 } = await V.base();
-    const icc = ctx.register(ctx.flateStream('ICCPROFIL'.padEnd(64, '.'), { N: 1 }));
+    const icc = ctx.register(ctx.flateStream('x'.repeat(36) + 'acsp' + 'ICCPROFIL', { N: 1 }));
     const meta = ctx.register(ctx.flateStream('<x:xmpmeta>XMPIMG</x:xmpmeta>', { Type: 'Metadata', Subtype: 'XML' }));
     const im = V.image(ctx, 'IMAGEOK', { ColorSpace: [N('ICCBased'), icc], Metadata: meta });
     const sm = V.image(ctx, 'MASQUE');
     ctx.lookup(im).dict.set(N('SMask'), sm);
     const fm = ctx.register(ctx.flateStream('0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10], PieceInfo: { App: { Private: ctx.register(ctx.flateStream('PIECEFORME')) } }, Group: { S: 'Transparency', CS: [N('ICCBased'), icc] } }));
     const ap = ctx.register(ctx.flateStream('0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] }));
-    const fd = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 4, FontFile2: ctx.register(ctx.flateStream('FONTE')), CIDSet: ctx.register(ctx.flateStream('CIDSET')) }));
-    const f0 = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'X', Encoding: 'Identity-H', ToUnicode: ctx.register(ctx.flateStream('TOUNI')),
+    const fd = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 4, FontFile2: ctx.register(ctx.flateStream('\x00\x01\x00\x00FONTE')), CIDSet: ctx.register(ctx.flateStream('CIDSET')) }));
+    const f0 = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'X', Encoding: 'Identity-H', ToUnicode: ctx.register(ctx.flateStream('/CIDInit begincmap TOUNI endcmap')),
       DescendantFonts: [ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'X', FontDescriptor: fd, CIDToGIDMap: ctx.register(ctx.flateStream('GIDMAP')) })] }));
     p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police, F0: f0 }, XObject: { Im1: im, Fm1: fm }, ColorSpace: { Cs1: [N('ICCBased'), icc] } }));
     p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET BT /F0 12 Tf 10 100 Td <0001> Tj ET q 20 0 0 20 10 20 cm /Im1 Do Q /Fm1 Do /Cs1 cs 0.5 sc 0 0 5 5 re f')));
@@ -537,4 +537,118 @@ test('AP : une apparence qui n\'est pas un flux Form (flux sans /BBox, dictionna
     return out;
   });
   for (const [n, x] of Object.entries(r)) for (const m of ['cav', 'ext']) expect([n, m, x[m]]).toEqual([n, m, []]);
+});
+
+// Page 2 : /Fx Do ; Fx → Fy (formulaire imbriqué, texte secret) et ImS (image imbriquée secrète) ; /PieceInfo privé (flux et dictionnaire secrets)
+const FABRIQUE = async () => {
+  const b = await V.base(), { d, ctx, N, S, police, p1, p2 } = b;
+  const fy = ctx.register(ctx.flateStream('BT /F1 12 Tf 10 100 Td (S_S_FY) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200], Resources: { Font: { F1: police } } }));
+  const ims = V.image(ctx, 'S_S_IMS');
+  const fx = ctx.register(ctx.flateStream('/Fy Do q 50 0 0 50 0 0 cm /ImS Do Q', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200], Resources: { XObject: { Fy: fy, ImS: ims } } }));
+  const priv = ctx.register(ctx.flateStream('S_S_PRIVFLUX texte prive de la page 2'));
+  const privd = ctx.register(ctx.obj({ Registry: S('S_S_PRIVDICT'), Ordering: S('x'), Supplement: 0 }));
+  p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Fx: fx } }));
+  p2.node.set(N('Contents'), ctx.register(ctx.flateStream('/Fx Do')));
+  p2.node.set(N('PieceInfo'), ctx.obj({ App: { LastModified: S('D:2026'), Private: priv, PrivD: privd } }));
+  return { ...b, fy, ims, fx, priv, privd, im1: V.image(ctx, 'PUBLIQUE') };
+};
+
+test('B2 (schéma) : objets non racines de la page retirée placés dans un emplacement typé de la page gardée : la clé est retirée', async ({ page }) => {
+  const r = await page.evaluate(async FAB => {
+    const fabrique = (0, eval)('(' + FAB + ')'), out = {};
+    const M = ['S_S_FY', 'S_S_IMS', 'S_S_PRIVFLUX', 'S_S_PRIVDICT'];
+    const cas = {
+      'ToUnicode→flux privé': o => o.ctx.lookup(o.police).set(o.N('ToUnicode'), o.priv), 'Encoding→flux privé': o => o.ctx.lookup(o.police).set(o.N('Encoding'), o.priv),
+      'ToUnicode→formulaire imbriqué': o => o.ctx.lookup(o.police).set(o.N('ToUnicode'), o.fy), 'ToUnicode→dict privé': o => o.ctx.lookup(o.police).set(o.N('ToUnicode'), o.privd),
+      'SMask→image imbriquée': o => o.ctx.lookup(o.im1).dict.set(o.N('SMask'), o.ims), 'Mask→image imbriquée': o => o.ctx.lookup(o.im1).dict.set(o.N('Mask'), o.ims),
+      'AP état→formulaire imbriqué': o => o.p1.node.set(o.N('Annots'), o.ctx.obj([o.ctx.register(o.ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [50, 50, 60, 60], AS: 'On', AP: { N: { On: o.ctx.register(o.ctx.flateStream('0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] })), Off: o.fy } } }))])),
+      'FontFile2→formulaire imbriqué': o => o.ctx.lookup(o.police).set(o.N('FontDescriptor'), o.ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 32, FontFile2: o.fy })),
+      'FontFile2→flux privé': o => o.ctx.lookup(o.police).set(o.N('FontDescriptor'), o.ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 32, FontFile2: o.priv })),
+      'CIDSystemInfo→dict privé': o => o.ctx.lookup(o.police).set(o.N('CIDSystemInfo'), o.privd),
+      'CIDSystemInfo valide (police CID de la page gardée seule)→dict privé': o => { o.res.Font.F0 = o.ctx.register(o.ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'X', Encoding: 'Identity-H', DescendantFonts: [o.ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'X', CIDSystemInfo: o.privd })] })); o.contenu += ' BT /F0 12 Tf 10 100 Td <0001> Tj ET'; },
+      'CIDSystemInfo direct à clé en trop': o => { o.res.Font.F0 = o.ctx.register(o.ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'X', Encoding: 'Identity-H', DescendantFonts: [o.ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'X', CIDSystemInfo: { Registry: o.S('Adobe'), Ordering: o.S('Identity'), Supplement: 0, Extra: o.S('S_S_PRIVDICT') } })] })); o.contenu += ' BT /F0 12 Tf 10 100 Td <0001> Tj ET'; },
+      'Style→dict privé': o => o.ctx.lookup(o.police).set(o.N('FontDescriptor'), o.ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 32, Style: o.privd })),
+      'Function→formulaire imbriqué': o => { o.res.Shading = { Sh0: { ShadingType: 2, ColorSpace: 'DeviceRGB', Coords: [0, 0, 200, 0], Function: o.fy } }; o.contenu += ' /Sh0 sh'; },
+      'Function→flux privé': o => { o.res.Shading = { Sh0: { ShadingType: 2, ColorSpace: 'DeviceRGB', Coords: [0, 0, 200, 0], Function: o.priv } }; o.contenu += ' /Sh0 sh'; },
+      'ICC→flux privé': o => { o.res.ColorSpace = { Cs0: [o.N('ICCBased'), o.priv] }; o.contenu += ' /Cs0 cs 0.5 sc 0 0 5 5 re f'; },
+      'Indexed→flux privé': o => { o.res.ColorSpace = { Cs0: [o.N('Indexed'), o.N('DeviceRGB'), 1, o.priv] }; o.contenu += ' /Cs0 cs 0 sc 0 0 5 5 re f'; },
+      'Indexed→flux de bonne taille hors page retirée': o => { o.res.ColorSpace = { Cs0: [o.N('Indexed'), o.N('DeviceRGB'), 1, o.ctx.register(o.ctx.flateStream('S_S_TABLE'))] }; o.contenu += ' /Cs0 cs 0 sc 0 0 5 5 re f'; },
+      'propriétés BDC → dict privé': o => { o.res.Properties = { MC0: { Xyz: o.privd } }; o.contenu += ' /Span /MC0 BDC EMC'; },
+    };
+    for (const [nom, poser] of Object.entries(cas)) {
+      const o = await fabrique();
+      o.res = { Font: { F1: o.police }, XObject: { Im1: o.im1 } };
+      o.contenu = 'BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 20 0 0 20 10 20 cm /Im1 Do Q';
+      poser(o);
+      o.p1.node.set(o.N('Resources'), o.ctx.obj(o.res));
+      o.p1.node.set(o.N('Contents'), o.ctx.register(o.ctx.flateStream(o.contenu)));
+      const m = await V.deuxModes(await V.source(o.d), M);
+      out[nom] = V.sans({ source: V.restes(m.source).length, cav: m.cav.erreur || m.cav.restes, ext: m.ext.erreur || m.ext.restes });
+    }
+    return out;
+  }, FABRIQUE.toString());
+  for (const [n, x] of Object.entries(r)) { expect([n, x.source > 0]).toEqual([n, true]); for (const m of ['cav', 'ext']) expect([n, m, x[m]]).toEqual([n, m, []]); }
+});
+
+test('B2 (schéma) : non-régression, objets partagés avec la page retirée (police et fichier de police, image, états d\'une apparence)', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, S, police, p1, p2 } = await V.base();
+    const ff = ctx.register(ctx.flateStream('\x00\x01\x00\x00FONTE_PARTAGE')), fd = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 32, FontFile2: ff }));
+    ctx.lookup(police).set(N('FontDescriptor'), fd);
+    const police2 = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'TrueType', BaseFont: 'Y', Encoding: 'WinAnsiEncoding', FontDescriptor: fd }));   // fichier de police commun aux deux pages
+    const im = V.image(ctx, 'IMAGE_PARTAGEE'), on = ctx.register(ctx.flateStream('0 1 0 rg 0 0 5 5 re f APON', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] })), off = ctx.register(ctx.flateStream('1 0 0 rg 0 0 5 5 re f APOFF', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] }));
+    p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im: im } }));
+    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 20 0 0 20 10 20 cm /Im Do Q')));
+    p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [50, 50, 60, 60], AS: 'On', AP: { N: { On: on, Off: off } } }))]));
+    p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police2 }, XObject: { Im: im } }));
+    p2.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 100 Td (PAGE2) Tj ET q 20 0 0 20 100 20 cm /Im Do Q')));
+    const src = await V.source(d), M = ['FONTE_PARTAGE', 'IMAGE_PARTAGEE', 'APON', 'APOFF'], out = {};
+    for (const [m, pages] of [['ext', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]]]) {
+      const e = await V.exp(pages);
+      out[m] = { erreur: e.erreur, restes: e.o ? V.restes(await V.fuites(e.o, M)) : null, texte: e.o ? (await (await (await MPDS.pdfjs.ouvrir(e.o.slice().buffer)).promise.then(x => x.getPage(1))).getTextContent()).items.map(i => i.str).join('') : null };
+    }
+    return out;
+  });
+  for (const m of ['ext', 'cav']) expect([m, r[m].erreur, r[m].restes, r[m].texte]).toEqual([m, undefined, ['FONTE_PARTAGE', 'IMAGE_PARTAGEE', 'APON', 'APOFF'], 'VISIBLE']);
+});
+
+test('B2 (schéma) : formats vérifiés des flux typés (CMap, police, ICC, fonction, table Indexed) : un contenu étranger retire la clé, un contenu conforme reste', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const bon of [false, true]) {
+      const { d, ctx, N, police, p1 } = await V.base();
+      const fl = (c, e = {}) => ctx.register(ctx.flateStream(c, e));
+      const M = bon ? { cm: '/CIDInit begincmap M_CM endcmap', ff1: '%!PS-AdobeFont M_FF1', ff2: '\x00\x01\x00\x00M_FF2', icc: 'x'.repeat(36) + 'acsp' + 'M_ICC', fn: '{ M_FN }', fn0: 'M_FN0', ix: 'M_IXAB' } : { cm: 'M_CM', ff1: 'M_FF1', ff2: 'M_FF2', icc: 'M_ICC', fn: 'M_FN', fn0: 'M_FN0', ix: 'M_IXXXXX' };
+      ctx.lookup(police).set(N('ToUnicode'), fl(M.cm));
+      ctx.lookup(police).set(N('FontDescriptor'), ctx.obj({ Type: 'FontDescriptor', FontName: 'X', Flags: 32, FontFile: fl(M.ff1), FontFile2: fl(M.ff2) }));
+      const sh = f => ({ ShadingType: 2, ColorSpace: 'DeviceRGB', Coords: [0, 0, 200, 0], Function: f });
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, ColorSpace: { Cs0: [N('ICCBased'), fl(M.icc, { N: 3 })], Cs1: [N('Indexed'), N('DeviceRGB'), 1, fl(M.ix)] },
+        Shading: { Sh0: sh(fl(M.fn, { FunctionType: 4, Domain: [0, 1], Range: [0, 1, 0, 1, 0, 1] })), Sh1: sh(fl(M.fn0, { FunctionType: 2, Domain: [0, 1], N: 1 })) } }));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET /Cs0 cs 0.5 0.5 0.5 sc 0 0 5 5 re f /Cs1 cs 0 sc 5 5 5 5 re f /Sh0 sh /Sh1 sh')));
+      const src = await V.source(d), e = await V.exp([V.p(src, 0)]);
+      out[bon ? 'conformes' : 'etrangers'] = e.erreur || V.restes(await V.fuites(e.o, ['M_CM', 'M_FF1', 'M_FF2', 'M_ICC', 'M_FN', 'M_FN0', 'M_IX'])).sort();
+    }
+    return out;
+  });
+  expect(r.etrangers).toEqual([]);
+  expect(r.conformes).toEqual(['M_CM', 'M_FF1', 'M_FF2', 'M_FN', 'M_ICC', 'M_IX'].sort());   // M_FN0 : fonction de type 2 sans flux (dictionnaire direct), M_FN0 absent
+});
+
+test('B2 (schéma) : non-régression, image partagée avec son /SMask, /DecodeParms à flux /JBIG2Globals', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, police, p1, p2 } = await V.base();
+    const masque = V.image(ctx, 'MASQUE_PARTAGE'), glob = ctx.register(ctx.flateStream('GLOBALS_JBIG2'));
+    const im = V.image(ctx, 'IMAGE_A', { SMask: masque, DecodeParms: ctx.register(ctx.obj({ JBIG2Globals: glob })) }), seul = V.image(ctx, 'IMAGE_SEULE_P2');
+    p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im: im } }));
+    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 20 0 0 20 10 20 cm /Im Do Q')));
+    p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im: im, Is: seul } }));
+    p2.node.set(N('Contents'), ctx.register(ctx.flateStream('q 20 0 0 20 100 20 cm /Im Do Q q 20 0 0 20 100 100 cm /Is Do Q')));
+    const src = await V.source(d), out = {};
+    for (const [m, pages] of [['ext', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]]]) {
+      const e = await V.exp(pages);
+      out[m] = e.erreur || V.restes(await V.fuites(e.o, ['MASQUE_PARTAGE', 'GLOBALS_JBIG2', 'IMAGE_A', 'IMAGE_SEULE_P2']));
+    }
+    return out;
+  });
+  for (const m of ['ext', 'cav']) expect([m, r[m]]).toEqual([m, ['MASQUE_PARTAGE', 'GLOBALS_JBIG2', 'IMAGE_A']]);
 });

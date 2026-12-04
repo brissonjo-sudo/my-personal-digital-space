@@ -101,45 +101,65 @@
   // Type : [genre, clés]. genre : 's' flux, 'd' dictionnaire, '*' l'un ou l'autre. Clé : 'v' valeur simple (nombres, noms, chaînes,
   // tableaux de ces valeurs ; aucune référence vers un dictionnaire ou un flux), 'd' dictionnaire de valeurs simples, '-' laissée telle
   // quelle, 'dst' destination, 'Pg' page gardée, 'AnnotP' annotation d'une page gardée, ou un type : 'T' objet, 'T[]' objet ou
-  // tableau d'objets, 'T{}' dictionnaire d'objets, 'T|{}' objet ou dictionnaire d'états. Toute autre clé est retirée.
+  // tableau d'objets, 'T{}' dictionnaire d'objets, 'T|{}' objet ou dictionnaire d'états ; 'T:v' ajoute le vérificateur v (VERIF) du contenu
+  // d'un flux. Toute autre clé est retirée.
   const F = s => Object.fromEntries(s.split(' ').map(k => [k, 'v']));
   const STM = F('Type Subtype Length Length1 Length2 Length3 Filter');
   const SCHEMA = {
     Page: ['d', { ...F('Type MediaBox CropBox BleedBox TrimBox ArtBox Rotate UserUnit Tabs'), Parent: '-', Resources: 'Res', Contents: 'Stm[]', Group: 'Group', Annots: 'Annot[]' }],
-    Stm: ['s', { ...STM, DecodeParms: 'd' }],
+    Stm: ['s', { ...STM, DecodeParms: 'DP[]' }],
     Res: ['d', { ProcSet: 'v', Font: 'Font{}', XObject: 'XObj{}', ExtGState: 'GS{}', Pattern: 'Pat{}', Shading: 'Sh{}', ColorSpace: 'CS{}', Properties: 'Prop{}' }],
-    Image: ['s', { ...F('Type Subtype Width Height BitsPerComponent Filter Length Decode Interpolate ImageMask SMaskInData Intent Matte'), DecodeParms: 'd', ColorSpace: 'CS', Mask: 'Image[]', SMask: 'Image', OC: 'OC' }],
-    Form: ['s', { ...F('Type Subtype FormType BBox Matrix Filter Length'), DecodeParms: 'd', Resources: 'Res', Group: 'Group', OC: 'OC' }],
+    Image: ['s', { ...F('Type Subtype Width Height BitsPerComponent Filter Length Decode Interpolate ImageMask SMaskInData Intent Matte'), DecodeParms: 'DP[]', ColorSpace: 'CS', Mask: 'Image[]', SMask: 'Image', OC: 'OC' }],
+    Form: ['s', { ...F('Type Subtype FormType BBox Matrix Filter Length'), DecodeParms: 'DP[]', Resources: 'Res', Group: 'Group', OC: 'OC' }],
     Group: ['d', { ...F('Type S I K'), CS: 'CS' }],
-    Font: ['d', { ...F('Type Subtype BaseFont FirstChar LastChar Widths DW W DW2 W2 FontBBox FontMatrix Name'), CIDSystemInfo: 'd', FontDescriptor: 'FD', Encoding: 'Enc', ToUnicode: 'Enc',
-      DescendantFonts: 'Font[]', CIDToGIDMap: 'Stm', CharProcs: 'Stm{}', Resources: 'Res' }],
+    // polices : un type par sous-type (une clé n'a de sens que dans le sien)
+    Font1: ['d', { ...F('Type Subtype BaseFont FirstChar LastChar Widths Name'), FontDescriptor: 'FD', Encoding: 'Enc:cmap', ToUnicode: 'CMap:cmap' }],
+    Font0: ['d', { ...F('Type Subtype BaseFont'), Encoding: 'Enc:cmap', ToUnicode: 'CMap:cmap', DescendantFonts: 'Font[]' }],
+    FontC: ['d', { ...F('Type Subtype BaseFont DW W DW2 W2'), CIDSystemInfo: 'CIDInfo', FontDescriptor: 'FD', CIDToGIDMap: 'Stm' }],
+    Font3: ['d', { ...F('Type Subtype FirstChar LastChar Widths FontBBox FontMatrix Name'), FontDescriptor: 'FD', Encoding: 'Enc:cmap', ToUnicode: 'CMap:cmap', CharProcs: 'Stm{}', Resources: 'Res' }],
     FD: ['d', { ...F('Type FontName FontFamily FontStretch FontWeight Flags FontBBox ItalicAngle Ascent Descent Leading CapHeight XHeight StemV StemH AvgWidth MaxWidth MissingWidth CharSet Lang'),
-      Style: 'd', FontFile: 'Stm', FontFile2: 'Stm', FontFile3: 'Stm', CIDSet: 'Stm' }],
-    Enc: ['*', { ...F('Type BaseEncoding Differences CMapName WMode Filter Length'), CIDSystemInfo: 'd', DecodeParms: 'd', UseCMap: 'Enc' }],
+      FontFile: 'Stm:ff1', FontFile2: 'Stm:ff2', FontFile3: 'Stm:ff3', CIDSet: 'Stm' }],
+    CIDInfo: ['d', F('Registry Ordering Supplement')],
+    DP: ['d', { ...F('Type Name K EndOfLine EncodedByteAlign Columns Rows EndOfBlock BlackIs1 DamagedRowsBeforeError Predictor Colors BitsPerComponent EarlyChange ColorTransform'), JBIG2Globals: 'Stm' }],
+    Enc: ['*', { ...F('Type BaseEncoding Differences CMapName WMode Filter Length'), CIDSystemInfo: 'CIDInfo', DecodeParms: 'DP[]', UseCMap: 'CMap:cmap' }],
+    CMap: ['s', { ...F('Type CMapName WMode Filter Length'), CIDSystemInfo: 'CIDInfo', DecodeParms: 'DP[]', UseCMap: 'CMap:cmap' }],
     GS: ['d', { ...F('Type LW LC LJ ML D RI OP op OPM SA BM CA ca AIS TK SM FL'), Font: 'Font[]', BG: 'Fn[]', BG2: 'Fn[]', UCR: 'Fn[]', UCR2: 'Fn[]', TR: 'Fn[]', TR2: 'Fn[]', HT: 'd', SMask: 'SMask' }],
     SMask: ['d', { ...F('Type S BC'), G: 'Form', TR: 'Fn[]' }],
-    Tiling: ['s', { ...F('Type PatternType PaintType TilingType BBox XStep YStep Matrix Filter Length'), DecodeParms: 'd', Resources: 'Res' }],
+    Tiling: ['s', { ...F('Type PatternType PaintType TilingType BBox XStep YStep Matrix Filter Length'), DecodeParms: 'DP[]', Resources: 'Res' }],
     ShPat: ['d', { ...F('Type PatternType Matrix'), Shading: 'Sh', ExtGState: 'GS' }],
     Sh: ['*', { ...F('Type ShadingType Background BBox AntiAlias Coords Domain Extend VerticesPerRow BitsPerCoordinate BitsPerComponent BitsPerFlag Decode Matrix Filter Length'),
-      DecodeParms: 'd', ColorSpace: 'CS', Function: 'Fn[]' }],
-    Fn: ['*', { ...F('FunctionType Domain Range Size BitsPerSample Order Encode Decode C0 C1 N Bounds Filter Length'), DecodeParms: 'd', Functions: 'Fn[]' }],
-    ICC: ['s', { ...F('N Range Filter Length'), Alternate: 'CS', DecodeParms: 'd' }],
+      DecodeParms: 'DP[]', ColorSpace: 'CS', Function: 'Fn[]' }],
+    Fn: ['*', { ...F('FunctionType Domain Range Size BitsPerSample Order Encode Decode C0 C1 N Bounds Filter Length'), DecodeParms: 'DP[]', Functions: 'Fn[]' }],
+    ICC: ['s', { ...F('N Range Filter Length'), Alternate: 'CS', DecodeParms: 'DP[]' }],
     DNA: ['d', { Subtype: 'v', Colorants: 'CS{}', Process: 'd', MixingHints: 'd' }],
     OC: ['d', { ...F('Type Name Intent P'), OCGs: 'OC[]' }],
     Libre: ['d', {}],   // propriétés d'un contenu marqué (cible de BDC) : valeurs directes seulement
-    Annot: ['d', { ...F('Type Subtype Rect Contents NM M F AS Border C QuadPoints InkList Vertices L IC LE CA Q DA DS RC RD T Subj CreationDate FT Ff V DV Opt TU TM MaxLen Name Open State StateModel RT IT H'),
+    Annot: ['d', { ...F('Type Subtype Rect Contents NM M F AS Border C QuadPoints InkList Vertices L IC LE CA Q DA DS RC RD T Subj CreationDate FT Ff V DV Opt TU TM MaxLen Name Open State StateModel RT IT H Rotate'),
       BS: 'd', BE: 'd', AP: 'AP', MK: 'MK', OC: 'OC', A: 'Act', PA: 'Act', Dest: 'dst', Popup: 'AnnotP', IRT: 'AnnotP', Parent: 'AnnotP', P: 'Pg' }],
     AP: ['d', { N: 'Form|{}', R: 'Form|{}', D: 'Form|{}' }],
     MK: ['d', { ...F('R BC BG CA RC AC TP'), IF: 'd' }],
     Act: ['d', { ...F('Type S URI IsMap'), D: 'dst' }],
   };
+  // Contenu décodé attendu d'un flux selon son emplacement (b : octets décodés, calculés à la demande) ; un échec retire la clé.
+  // Par type : TV. shortcut : le format est reconnu, pas son contenu entier (un producteur hostile peut y cacher des octets).
+  const ascii = (b, n = 8192) => (b ? new TextDecoder('latin1').decode(b.subarray(0, n)) : '');   // début du flux seulement
+  const VERIF = {
+    cmap: (x, b) => ascii(b()).includes('begincmap'),
+    ff1: (x, b) => { const o = b(); return !!o && ((o[0] === 0x25 && o[1] === 0x21) || (o[0] === 0x80 && o[1] === 1)); },
+    ff2: (x, b) => { const o = b(); return !!o && ['\0\x01\0\0', 'true', 'OTTO'].includes(ascii(o, 4)); },
+    ff3: x => ['/Type1C', '/CIDFontType0C', '/OpenType'].includes(String(x.dict.get(PDFLib.PDFName.of('Subtype')))),
+    icc: (x, b) => { const o = b(); return !!o && ascii(o.subarray(36), 4) === 'acsp'; },
+    fn: (x, b) => { const t = String(x.dict.get(PDFLib.PDFName.of('FunctionType'))); return t === '0' || (t === '4' && ascii(b()).trimStart().startsWith('{')); },
+  };
+  const TV = { ICC: 'icc', Fn: 'fn' };
+  const octets = x => { try { return x.getUnencodedContents ? x.getUnencodedContents() : PDFLib.decodePDFRawStream(x).decode(); } catch { return null; } };
   // Espaces de couleur en tableau : type de chaque position ('-' : valeur simple)
   const CSPOS = { ICCBased: ['-', 'ICC'], Indexed: ['-', 'CS', '-', 'Stm'], Separation: ['-', '-', 'CS', 'Fn'], DeviceN: ['-', '-', 'CS', 'Fn', 'DNA'], Pattern: ['-', 'CS'], CalGray: ['-', 'd'], CalRGB: ['-', 'd'], Lab: ['-', 'd'] };
   const CAT = { XObject: 'XObj', Pattern: 'Pat', Font: 'Font', ExtGState: 'GS', Shading: 'Sh', ColorSpace: 'CS', Properties: 'Prop' };   // catégorie de ressource → type
 
   // Parcours typé. o : { muter (retire les clés hors schéma, sinon les ignore), sansRes (ne suit pas /Resources : filtrées ailleurs),
   // pages (refs des pages gardées), sur (refs des annotations des pages gardées), atteints (Set commun), visite(objet, dict, genre),
-  // interdits (objets que seule une page retirée désigne : une clé de structure ne peut pas y mener), desig (reçoit ceux que les ressources désignent),
+  // interdits (objets que seule une page retirée désigne : une clé de structure ne peut pas y mener),
   // ecarts ({ n } : compte les clés hors schéma laissées en place quand on ne retire pas) }.
   // Renvoie { atteindre(valeur, type), vus }.
   function marcheur(ctx, o) {
@@ -149,17 +169,18 @@
     const conteneur = x => x instanceof PDFDict || x instanceof PDFArray || x instanceof PDFStream;
     const feuille = (v, p = 0) => {
       if (p > 8) return false;
-      if (v instanceof PDFRef) { const x = ctx.lookup(v); if (x instanceof PDFDict || x instanceof PDFStream) return false; if (x) noter(x, 'v'); return feuille(x, p + 1); }
+      if (v instanceof PDFRef) { const x = ctx.lookup(v); if (x instanceof PDFDict || x instanceof PDFStream || (x && o.interdits && o.interdits.has(x))) return false; if (x) noter(x, 'v'); return feuille(x, p + 1); }
       if (v instanceof PDFArray) return v.asArray().every(x => feuille(x, p + 1));
       if (v instanceof PDFDict) return v.values().every(x => feuille(x, p + 1));
       return !(v instanceof PDFStream);
     };
     const feuilleDict = v => {
       const x = resoudre(v);
+      if (x && o.interdits && o.interdits.has(x)) return false;
       if (v instanceof PDFRef && x) noter(x, 'v');
       return x instanceof PDFDict ? x.values().every(y => feuille(y, 1)) : x instanceof PDFArray ? x.asArray().every(feuilleDict) : feuille(v);
     };
-    const dst = v => { const x = resoudre(v); if (v instanceof PDFRef && x) noter(x, 'v'); return x instanceof PDFArray ? x.asArray().every(e => o.pages.has(e) || feuille(e)) : feuille(v); };
+    const dst = v => { const x = resoudre(v); if (x && o.interdits && o.interdits.has(x)) return false; if (v instanceof PDFRef && x) noter(x, 'v'); return x instanceof PDFArray ? x.asArray().every(e => o.pages.has(e) || feuille(e)) : feuille(v); };
     // type concret d'un objet attendu comme `t` (XObject : image ou formulaire ; motif : pavage ou dégradé ; propriétés : calque ou dictionnaire libre)
     const genre = (t, x) => {
       const d = x instanceof PDFStream ? x.dict : x instanceof PDFDict ? x : null, g = k => d && String(d.get(PDFName.of(k)));
@@ -167,17 +188,33 @@
       if (t === 'XObj') return { '/Image': 'Image', '/Form': 'Form' }[g('Subtype')] || null;
       if (t === 'Pat') return { 1: 'Tiling', 2: 'ShPat' }[g('PatternType')] || null;
       if (t === 'Prop') return ['/OCG', '/OCMD'].includes(g('Type')) ? 'OC' : 'Libre';
+      if (t === 'Font') return { '/Type0': 'Font0', '/CIDFontType0': 'FontC', '/CIDFontType2': 'FontC', '/Type3': 'Font3' }[g('Subtype')] || 'Font1';
       if (t === 'Form') return x instanceof PDFStream && (g('Subtype') === '/Form' || d.has(PDFName.of('BBox'))) ? 'Form' : null;
       if (t === 'Image') return g('Subtype') === '/Image' ? 'Image' : null;
-      if (t === 'Enc' && x instanceof PDFStream && (d.has(PDFName.of('Subtype')) || d.has(PDFName.of('BBox')))) return null;   // flux : un CMap, pas une image ni un formulaire
+      if ((t === 'Enc' || t === 'CMap') && x instanceof PDFStream && (d.has(PDFName.of('Subtype')) || d.has(PDFName.of('BBox')))) return null;   // flux : un CMap, pas une image ni un formulaire
       return t;
     };
     const couleur = x => {
       if (!(x instanceof PDFArray)) return !conteneur(x);
       const a = x.asArray(), n = a[0] instanceof PDFName && nom(a[0]), pos = CSPOS[n];
+      if (n === 'Indexed' && !tableOk(a)) return false;
       return !!pos && a.every((e, i) => ((pos[i] || '-') === '-' ? feuille(e) : garder(e, pos[i])));
     };
-    const objet = (v, t) => {
+    // table d'un /Indexed en flux : exactement (hival + 1) × composantes octets décodés
+    const composantes = b => {
+      b = resoudre(b);
+      if (b instanceof PDFName) return { DeviceGray: 1, CalGray: 1, DeviceRGB: 3, CalRGB: 3, Lab: 3, DeviceCMYK: 4 }[nom(b)];
+      if (!(b instanceof PDFArray) || !(b.get(0) instanceof PDFName)) return undefined;
+      const n = nom(b.get(0)), z = resoudre(b.get(1));
+      return n === 'ICCBased' && z instanceof PDFStream ? z.dict.lookup(PDFName.of('N')).asNumber() : n === 'Separation' ? 1 : n === 'DeviceN' && z instanceof PDFArray ? z.size() : { CalGray: 1, CalRGB: 3, Lab: 3 }[n];
+    };
+    const tableOk = a => {
+      const t = resoudre(a[3]);
+      if (!(t instanceof PDFStream) || !o.muter) return true;
+      const c = composantes(a[1]), h = resoudre(a[2]), b = octets(t);
+      return !!b && (c === undefined || (h && h.asNumber && b.length === (h.asNumber() + 1) * c));
+    };
+    const objet = (v, t, tag) => {
       if (!(v instanceof PDFRef || conteneur(v))) return true;
       const x = resoudre(v);
       if (!conteneur(x)) { if (x) noter(x, 'v'); return true; }   // nombre, chaîne, référence pendante
@@ -188,6 +225,8 @@
       const [k, cles] = SCHEMA[g];
       if (k === 's' ? !(x instanceof PDFStream) : k === 'd' ? !(x instanceof PDFDict) : x instanceof PDFArray) return false;
       if (vus.has(x)) return vus.get(x) === g;
+      const vf = VERIF[tag || TV[g]];
+      if (vf && o.muter && x instanceof PDFStream && !vf(x, () => octets(x))) return false;
       noter(x, g);
       const d = x instanceof PDFStream ? x.dict : x;
       if (o.visite) o.visite(x, d, g);
@@ -205,20 +244,19 @@
       if (s === 'dst') return dst(v);
       if (s === 'Pg') return v instanceof PDFRef && o.pages.has(v);
       if (s === 'AnnotP') return v instanceof PDFRef && o.sur.has(v);
-      const [, t, mode] = /^(\w+)(\[\]|\{\}|\|\{\})?$/.exec(s), x = resoudre(v);
-      if (!mode || !conteneur(x)) return objet(v, t);
-      if (x instanceof PDFStream) return mode !== '{}' && objet(v, t);
+      const [, t, tag, mode] = /^(\w+)(?::(\w+))?(\[\]|\{\}|\|\{\})?$/.exec(s), x = resoudre(v);
+      if (!mode || !conteneur(x)) return objet(v, t, tag);
+      if (x instanceof PDFStream) return mode !== '{}' && objet(v, t, tag);
       if (x instanceof PDFArray) {
         if (mode !== '[]') return false;
         noter(x, 'coll');
-        for (let i = x.size() - 1; i >= 0; i--) if (!objet(x.get(i), t) && o.muter) x.remove(i);
+        for (let i = x.size() - 1; i >= 0; i--) if (!objet(x.get(i), t, tag) && o.muter) x.remove(i);
         return true;
       }
-      if (mode === '[]') return objet(v, t);
+      if (mode === '[]') return objet(v, t, tag);
       noter(x, 'coll');
       for (const [c, val] of x.entries()) {
-        if (o.desig) { const y = resoudre(val); if (conteneur(y)) o.desig.add(y); }
-        if (!(conteneur(resoudre(val)) && objet(val, t)) && o.muter) x.delete(c);   // une valeur simple n'est pas un objet
+        if (!(conteneur(resoudre(val)) && objet(val, t, tag)) && o.muter) x.delete(c);   // une valeur simple n'est pas un objet
       }
       return true;
     };
@@ -232,11 +270,16 @@
     return sur;
   }
 
+  // Pages non gardées du document lu
+  function pagesRetirees(ctx, gardees) {
+    const { PDFDict, PDFName } = PDFLib;
+    return ctx.enumerateIndirectObjects().filter(([ref, pg]) => pg instanceof PDFDict && String(pg.get(PDFName.of('Type'))) === '/Page' && !gardees.has(ref));
+  }
+
   // Racines propres aux pages retirées : leurs contenus, annotations (avec apparences) et toutes leurs ressources déclarées
-  function racinesRetirees(ctx, gardees) {
+  function racinesRetirees(ctx, retirees) {
     const { PDFDict, PDFArray, PDFStream, PDFName } = PDFLib, r = new Set(), ajouter = v => { const x = v instanceof PDFLib.PDFRef ? ctx.lookup(v) : v; if (x instanceof PDFDict || x instanceof PDFArray || x instanceof PDFStream) r.add(x); return x; };
-    for (const [ref, pg] of ctx.enumerateIndirectObjects()) {
-      if (!(pg instanceof PDFDict) || String(pg.get(PDFName.of('Type'))) !== '/Page' || gardees.has(ref)) continue;
+    for (const [, pg] of retirees) {
       const c = ajouter(pg.get(PDFName.of('Contents')));
       if (c instanceof PDFArray) c.asArray().forEach(ajouter);
       const res = pg.Resources && pg.Resources();
@@ -250,23 +293,69 @@
     return r;
   }
 
-  // Étape 1 : sur le document lu, avant la copie, retire de chaque page gardée tout objet et toute clé hors schéma, et toute clé de
-  // structure qui mène à ce que seule une page retirée désigne (les ressources sont déjà filtrées par filtrerPage).
-  // Renvoie les calques (OCG) que les pages gardées utilisent.
-  function assainir(ctx, refs) {
-    const { PDFName, PDFArray } = PDFLib, RES = PDFName.of('Resources'), pages = new Set(refs), sur = annotsDe(ctx, refs);
-    for (const r of refs) { const pg = ctx.lookup(r), res = pg.Resources(); if (res && !pg.has(RES)) pg.set(RES, res); }
-    const desig = new Set(), a = marcheur(ctx, { muter: false, pages, sur, desig });   // passe 1 : ce que les pages gardées désignent
-    for (const r of refs) {
-      a.atteindre(r, 'Page');
-      for (const k of ['Contents', 'Annots']) {
-        const x = ctx.lookup(r).lookup(PDFName.of(k));
-        if (x) desig.add(x);
-        if (x instanceof PDFArray) x.asArray().forEach(e => desig.add(ctx.lookup(e)));
+  // Fermeture complète des pages retirées : tout ce qu'elles atteignent par n'importe quelle clé, privée comprise ; ni pages ni arbre ni catalogue
+  function fermeture(ctx, retirees) {
+    const { PDFDict, PDFArray, PDFStream, PDFRef, PDFName } = PDFLib, r = new Set(), pile = retirees.flatMap(([, pg]) => pg.values());
+    while (pile.length) {
+      let x = pile.pop();
+      if (x instanceof PDFRef) x = ctx.lookup(x);
+      if (!x || r.has(x)) continue;
+      const d = x instanceof PDFStream ? x.dict : x instanceof PDFDict ? x : null;
+      if (d && ['/Page', '/Pages', '/Catalog'].includes(String(d.get(PDFName.of('Type'))))) continue;
+      r.add(x);
+      if (x instanceof PDFArray) pile.push(...x.asArray()); else if (d) pile.push(...d.values());
+    }
+    return r;
+  }
+
+  // Ce que les pages gardées désignent : leurs contenus, annotations et apparences, toutes les entrées de leurs ressources, et celles des
+  // porteurs qu'elles désignent (formulaires, motifs, polices Type3, groupes de masque doux) ; jamais par une clé hors des ressources
+  function designes(ctx, refs, R) {
+    const { PDFDict, PDFArray, PDFStream, PDFRef, PDFName } = PDFLib, d0 = new Set(), faits = new Set(), N = k => PDFName.of(k);
+    // une image désignée que la page retirée utilise aussi : son /SMask et son /Mask sont partagés avec elle, donc légitimes
+    const add = v => {
+      const x = v instanceof PDFRef ? ctx.lookup(v) : v;
+      if (x) d0.add(x);
+      if (x instanceof PDFStream && R.has(x) && String(x.dict.get(N('Subtype'))) === '/Image') for (const k of ['SMask', 'Mask']) { const m = x.dict.lookup(N(k)); if (m instanceof PDFStream) d0.add(m); }
+      return x;
+    };
+    const porteur = x => {
+      const d = x instanceof PDFStream ? x.dict : x instanceof PDFDict ? x : null;
+      if (!d || faits.has(d)) return;
+      faits.add(d);
+      res(d.lookup(N('Resources')));
+      const sm = d.lookup(N('SMask')); if (sm instanceof PDFDict) porteur(add(sm.get(N('G'))));
+      const gs = d.lookup(N('ExtGState')); if (gs instanceof PDFDict) porteur(gs);
+      const f = d.lookup(N('Font')); if (f instanceof PDFArray) f.asArray().forEach(e => porteur(add(e)));
+    };
+    const res = r => { if (r instanceof PDFDict) for (const cat of SOUS) { const sd = r.lookup(N(cat)); if (sd instanceof PDFDict) sd.values().forEach(e => porteur(add(e))); } };
+    for (const ref of refs) {
+      const pg = ctx.lookup(ref), c = add(pg.get(N('Contents')));
+      if (c instanceof PDFArray) c.asArray().forEach(add);
+      res(pg.Resources());
+      const an = add(pg.get(N('Annots')));
+      if (an instanceof PDFArray) for (const a of an.asArray()) {
+        const d = add(a), ap = d instanceof PDFDict && add(d.get(N('AP'))), lire = v => (v instanceof PDFRef ? ctx.lookup(v) : v);
+        // les apparences elles-mêmes ne sont pas notées (une clé d'état pourrait les détourner) ; leurs ressources, si
+        if (ap instanceof PDFDict) for (const e of ap.values().map(lire)) { if (e instanceof PDFDict) e.values().forEach(z => porteur(lire(z))); else porteur(e); }
       }
     }
-    const interdits = new Set([...racinesRetirees(ctx, pages)].filter(x => !desig.has(x)));
-    const m = marcheur(ctx, { muter: true, pages, sur, interdits });
+    return d0;
+  }
+
+  // Étape 1 : sur le document lu, avant la copie, retire de chaque page gardée tout objet et toute clé hors schéma, tout contenu d'un flux
+  // qui n'est pas du format de son emplacement, et toute clé qui mène à ce que seule une page retirée désigne. Interdits : racines propres
+  // aux pages retirées ; objets de leur fermeture que le schéma n'y atteint pas (sous-arbre privé : /PieceInfo, clés privées…) ; images
+  // et formulaires de cette fermeture qu'aucune page gardée ne désigne. Renvoie les calques (OCG) que les pages gardées utilisent.
+  function assainir(ctx, refs) {
+    const { PDFName } = PDFLib, RES = PDFName.of('Resources'), pages = new Set(refs), retirees = pagesRetirees(ctx, pages);
+    for (const r of refs) { const pg = ctx.lookup(r), res = pg.Resources(); if (res && !pg.has(RES)) pg.set(RES, res); }
+    const R = fermeture(ctx, retirees), d0 = designes(ctx, refs, R), S = new Set();
+    const lu = marcheur(ctx, { muter: false, pages, sur: annotsDe(ctx, retirees.map(([r]) => r)), atteints: S });   // ce que le schéma atteint depuis les pages retirées
+    for (const [r] of retirees) lu.atteindre(r, 'Page');
+    const imageOuForme = x => x instanceof PDFLib.PDFStream && ['/Image', '/Form'].includes(String(x.dict.get(PDFName.of('Subtype'))));
+    const interdits = new Set([...racinesRetirees(ctx, retirees), ...[...R].filter(x => !S.has(x) || imageOuForme(x))].filter(x => !d0.has(x)));
+    const m = marcheur(ctx, { muter: true, pages, sur: annotsDe(ctx, refs), interdits });
     for (const r of refs) m.atteindre(r, 'Page');
     return new Set([...m.vus].filter(([, t]) => t === 'OC').map(([x]) => x));
   }
