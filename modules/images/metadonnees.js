@@ -125,9 +125,9 @@
   // ---- Profil ICC (JPEG APP2, PNG iCCP) ----
   // Gardé pour les couleurs seulement. Dans le profil, tout est mis à zéro (sans changer ni tailles ni positions) sauf :
   // l'en-tête (hors date 24-35, fabricant et modèle 48-55, créateur et identifiant 80-99, réservé 100-127), la table des balises,
-  // les données des balises colorimétriques (COLORI, bornées à la taille utile de leur type pour XYZ, curv, para), et les 8 premiers octets
-  // (type, réservé) des autres : desc, cprt, dmnd, dmdd, vued, mmod (fabricant, modèle, série de l'écran), balises privées. Les octets
-  // 4-7 (réservés) de toute balise sont effacés. Octets non référencés, texte ajouté en fin de profil et remplissage sont effacés.
+  // les données des balises colorimétriques (COLORI, bornées à la taille utile de leur type pour XYZ, curv, para), et les balises texte
+  // (desc, cprt, dmnd, dmdd, vued), réécrites avec une structure valide et le texte « ICC ». Les autres (mmod : fabricant, modèle, série de
+  // l'écran ; balises privées) sont retirées de la table. Les octets 4-7 (réservés) des balises colorimétriques sont effacés. Octets non référencés, texte ajouté en fin de profil et remplissage sont effacés.
   // Une balise dont les données chevauchent l'en-tête ou la table, ou dépassent le profil : profil fabriqué, retiré en entier.
   // shortcut : les autres types colorimétriques (A2B0, B2A0, chad…) sont gardés entiers : un producteur hostile peut y cacher des données.
   // Un profil de moins de 132 octets (en-tête et nombre de balises incomplets) n'est pas reconnu comme tel : gardé tel quel.
@@ -152,44 +152,71 @@
     }
     return null;
   }
-  // Modifie p (Uint8Array, profil entier) → { change : quelque chose effacé, ident : un champ qui identifie l'appareil ou la personne en faisait partie }
-  // (la date seule, ou un texte usuel, change sans identifier)
+  // Structure valide d'une balise texte (mluc, desc v2, text) contenant « ICC », dans une balise de s octets ; null si s est trop petit
+  // ou le type inconnu. mluc : 1 enregistrement de 12 octets, en / US, UTF-16BE (34 octets) ; desc : compte et chaîne ASCII, Unicode et
+  // ScriptCode à zéro, 67 octets Macintosh (n + 90 octets) ; text : chaîne ASCII terminée par un nul (n + 8 octets).
+  function structureTexte(type, s) {
+    const w32 = n => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255], t = [...type].map(c => c.charCodeAt(0)), icc = [0x49, 0x43, 0x43];
+    if (type === 'mluc' && s >= 34) return Uint8Array.from([...t, 0, 0, 0, 0, ...w32(1), ...w32(12), 0x65, 0x6E, 0x55, 0x53, ...w32(6), ...w32(28), 0, 0x49, 0, 0x43, 0, 0x43]);
+    if (type === 'desc' && s >= 91) { const n = Math.min(4, s - 90); return Uint8Array.from([...t, 0, 0, 0, 0, ...w32(n), ...icc.slice(0, n - 1), 0, ...w32(0), ...w32(0), 0, 0, 0, ...new Array(67).fill(0)]); }
+    if (type === 'text' && s >= 9) { const n = Math.min(4, s - 8); return Uint8Array.from([...t, 0, 0, 0, 0, ...icc.slice(0, n - 1), 0]); }
+    return null;
+  }
+  const TEXTES = ['desc', 'cprt', 'dmnd', 'dmdd', 'vued'], OBLIGATOIRES = ['desc', 'cprt'];
+  // Modifie p (Uint8Array, profil entier) → { change : quelque chose effacé ou réécrit, ident : un champ qui identifie l'appareil ou la
+  // personne en faisait partie, retirer : profil fabriqué ou balise obligatoire irréparable }. La date seule, ou un texte usuel, change sans identifier.
+  // Balises texte : réécrites en place avec une structure valide et le texte « ICC » ; autres balises non colorimétriques : retirées de la table.
   function effacerIcc(p) {
     if (p.length < 132) return { change: false, ident: false };
     const n = u32(p, 128), debut = 132 + 12 * n;
     if (debut > p.length) return { retirer: true };
-    const garde = new Uint8Array(p.length), benin = new Uint8Array(p.length), reserves = [];
+    const garde = new Uint8Array(p.length), benin = new Uint8Array(p.length), reserves = [], gardees = [], textes = [];
+    let change = false, ident = false;
     garde.fill(1, 0, 100);
     for (const [a, b] of [[24, 36], [48, 56], [80, 100]]) garde.fill(0, a, b);
     benin.fill(1, 24, 36);
     if (ascii(p, 48, 8) === 'IEC sRGB') benin.fill(1, 48, 56);   // profil sRGB de HP / IEC : fabricant « IEC », modèle « sRGB », créateur « HP »
     if (ascii(p, 80, 4) === 'HP  ') benin.fill(1, 80, 84);
-    garde.fill(1, 128, debut);
     for (let k = 0; k < n; k++) {
       const e = 132 + 12 * k, sig = ascii(p, e, 4), o = u32(p, e + 4), s = u32(p, e + 8);
       if (o < debut || o + s > p.length) return { retirer: true };
-      const type = s >= 12 ? ascii(p, o, 4) : '';
-      let gardes = Math.min(8, s);
+      const type = s >= 8 ? ascii(p, o, 4) : '';
       if (COLORI.has(sig)) {
-        gardes = s;
-        if (type === 'XYZ ') gardes = Math.min(s, 20);
-        else if (type === 'curv') gardes = Math.min(s, 12 + 2 * u32(p, o + 8));
-        else if (type === 'para') gardes = Math.min(s, 12 + 4 * ([1, 3, 4, 5, 7][(p[o + 8] << 8) | p[o + 9]] || 0));
-      } else if (['desc', 'cprt', 'dmnd', 'dmdd', 'vued'].includes(sig)) {
+        let g = s;
+        if (type === 'XYZ ') g = Math.min(s, 20);
+        else if (type === 'curv' && s >= 12) g = Math.min(s, 12 + 2 * u32(p, o + 8));
+        else if (type === 'para' && s >= 12) g = Math.min(s, 12 + 4 * ([1, 3, 4, 5, 7][(p[o + 8] << 8) | p[o + 9]] || 0));
+        garde.fill(1, o, o + g);
+        if (s >= 8) reserves.push(o + 4);
+        gardees.push(p.slice(e, e + 12));
+      } else if (TEXTES.includes(sig)) {
+        const st = structureTexte(type, s);
+        if (!st) { if (OBLIGATOIRES.includes(sig)) return { retirer: true }; ident = change = true; continue; }   // dmnd, dmdd, vued : facultatives, retirées
         const t = texteIcc(p, o, s);
         if (t !== null && TEXTE_STD.test(t.trim())) benin.fill(1, o, o + s);
-      }
-      garde.fill(1, o, o + gardes);
-      if (s >= 8) reserves.push(o + 4);
+        garde.fill(1, o, o + st.length);
+        textes.push([o, st]);
+        gardees.push(p.slice(e, e + 12));
+      } else ident = change = true;   // mmod, balise privée ou inconnue : retirée de la table
     }
+    if (gardees.length !== n) {   // table réécrite sans les balises retirées ; l'espace libéré à la fin de la table est mis à zéro
+      p.fill(0, 128, debut);
+      p.set([gardees.length >>> 24, (gardees.length >>> 16) & 255, (gardees.length >>> 8) & 255, gardees.length & 255], 128);
+      gardees.forEach((g, j) => p.set(g, 132 + 12 * j));
+    }
+    garde.fill(1, 128, 132 + 12 * gardees.length);
     for (const r of reserves) garde.fill(0, r, r + 4);
-    let change = false, ident = false;
+    for (const [o, st] of textes) for (let i = 0; i < st.length; i++) if (p[o + i] !== st[i]) { change = true; if (!benin[o + i]) ident = true; p[o + i] = st[i]; }
     for (let i = 0; i < p.length; i++) if (!garde[i] && p[i]) { p[i] = 0; change = true; if (!benin[i]) ident = true; }
     return { change, ident };
   }
 
+  // Le retrait pur et simple d'un profil que le navigateur lit changerait les couleurs : l'image est refusée en retrait sans perte
+  const MSG_REFUS = 'Profil de couleur impossible à nettoyer sans changer les couleurs : utilisez Redimensionner/Convertir, qui convertit en sRGB.';
+
   // JPEG : un profil est découpé en segments APP2 « ICC_PROFILE\0 », numéro, total, morceau. Chaque profil (suite de segments 1 à n) est
-  // recollé, nettoyé, remis en place. Une suite incohérente et tout ce qui la suit sont retirés, jamais gardés sans nettoyage.
+  // recollé, nettoyé, remis en place. Une suite incohérente est ignorée par les navigateurs (vérifié dans Chromium : mêmes couleurs que sans
+  // profil) : elle est retirée avec tout ce qui la suit. Un profil fabriqué, lui, peut être lu : l'image est refusée.
   function iccJpeg(segments, garde, retires) {
     for (let i = 0; i < segments.length;) {
       const n = segments[i][17], profil = segments.slice(i, i + n);
@@ -199,7 +226,7 @@
         return;
       }
       const tout = assembler(profil.map(c => c.subarray(18))), r = effacerIcc(tout);
-      if (r.retirer) { for (const c of profil) garde.splice(garde.indexOf(c), 1); retires.add(MSG_ICC); i += n; continue; }
+      if (r.retirer) throw echec(MSG_REFUS);
       if (r.change) {
         let q = 0;
         for (const c of profil) { c.set(tout.subarray(q, q + c.length - 18), 18); q += c.length - 18; }
@@ -210,37 +237,44 @@
   }
 
   // PNG : iCCP = nom du profil (en clair), 0, méthode 0, profil compressé (zlib). Le nom devient « ICC », le profil nettoyé est recompressé.
-  // Décompression et compression par le navigateur (DecompressionStream / CompressionStream), profil décompressé borné à MAX_ICC :
-  // flux invalide, tronqué, somme fausse, trop gros, ou API absente : bloc retiré (on échoue du côté sûr). Un seul iCCP est traité.
+  // Décompression et compression par le navigateur (DecompressionStream / CompressionStream), profil décompressé borné à MAX_ICC.
+  // Seul un flux invalide (somme fausse, tronqué, structure du bloc) est retiré en silence : le navigateur l'ignorait déjà. API absente,
+  // profil trop gros ou fabriqué : image refusée (MSG_REFUS), le retirer changerait les couleurs d'un PNG dont l'espace n'est décrit que par iCCP.
+  // Un seul iCCP est traité, les suivants sont retirés (le navigateur n'en lit qu'un).
   const TABLE_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc32 = b => { let c = -1; for (const x of b) c = TABLE_CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
   const MAX_ICC = 2 << 20;
   async function gonfler(z) {
-    if (typeof DecompressionStream === 'undefined') throw new Error('API absente');
+    if (typeof DecompressionStream === 'undefined') throw echec(MSG_REFUS);
     const lecteur = new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(), morceaux = [];
     for (let n = 0;;) {
       const { done, value } = await lecteur.read();
       if (done) break;
       n += value.length;
-      if (n > MAX_ICC) { lecteur.cancel(); throw new Error('profil trop gros'); }
+      if (n > MAX_ICC) { lecteur.cancel(); throw echec(MSG_REFUS); }
       morceaux.push(value);
     }
     return assembler(morceaux);
   }
-  const comprimer = async d => new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  async function comprimer(d) {
+    if (typeof CompressionStream === 'undefined') throw echec(MSG_REFUS);
+    try { return new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); }
+    catch { throw echec(MSG_REFUS); }
+  }
   async function iccPng(c) {   // contenu du bloc iCCP → { bloc : bloc complet | null (inchangé), retire : bloc à retirer, signal : à signaler }
-    try {
-      const z = c.indexOf(0);
-      if (z < 1 || c[z + 1] !== 0) throw new Error('iCCP illisible');
-      const profil = await gonfler(c.subarray(z + 2)), nom = ascii(c, 0, z), r = effacerIcc(profil);
-      if (r.retirer) throw new Error('profil fabriqué');
-      const signal = r.ident || !NOM_PNG_STD.test(nom);
-      if (!r.change && nom === 'ICC') return { bloc: null, signal };
-      const corps = assembler([new Uint8Array([0x69, 0x43, 0x43, 0x50, 0x49, 0x43, 0x43, 0, 0]), await comprimer(profil)]);
-      const n = corps.length - 4, crc = crc32(corps);
-      return { signal, bloc: assembler([new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]), corps,
-        new Uint8Array([crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255])]) };
-    } catch { return { retire: true, signal: true }; }
+    const z = c.indexOf(0);
+    if (z < 1 || c[z + 1] !== 0) return { retire: true, signal: true };
+    let profil;
+    try { profil = await gonfler(c.subarray(z + 2)); }
+    catch (e) { if (e && e.name === 'Image') throw e; return { retire: true, signal: true }; }   // flux invalide ou tronqué
+    const nom = ascii(c, 0, z), r = effacerIcc(profil);
+    if (r.retirer) throw echec(MSG_REFUS);
+    const signal = r.ident || !NOM_PNG_STD.test(nom);
+    if (!r.change && nom === 'ICC') return { bloc: null, signal };
+    const corps = assembler([new Uint8Array([0x69, 0x43, 0x43, 0x50, 0x49, 0x43, 0x43, 0, 0]), await comprimer(profil)]);
+    const n = corps.length - 4, crc = crc32(corps);
+    return { signal, bloc: assembler([new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]), corps,
+      new Uint8Array([crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255])]) };
   }
 
   // ---- PNG ----

@@ -3,7 +3,7 @@
 'use strict';
 
 const fs = require('fs');
-const { test, expect, ouvrirApp, sansIcc } = require('./aide');
+const { test, expect, ouvrirApp, sansIcc, validerIcc } = require('./aide');
 
 // « Exif » n'y figure pas : une photo tournée garde un EXIF minimal (l'orientation seule), vérifié octet pour octet
 const SECRETS_JPEG = ['Ville-Secrete', 'mpf-secret', 'c2pa-secret', 'iptc-secret', 'commentaire-secret', 'video-secrete'];
@@ -443,19 +443,23 @@ function profilICC(mode = 'marques') {
   const para = extra => { const b = Buffer.alloc(16); b.write('para', 0); b.writeInt32BE(65536, 12); return Buffer.concat([b, Buffer.from(extra)]); };   // fonction de type 0, gamma 1,0
   const plus = (b, extra) => Buffer.concat([b, Buffer.from(extra)]);
   const marq = mode === 'marques';
-  const desc = s => { const b = Buffer.alloc(12 + s.length + 1); b.write('desc', 0); b.writeUInt32BE(s.length + 1, 8); b.write(s, 12); return b; };
+  // desc v2 complète (compte ASCII, Unicode et ScriptCode à zéro, 67 octets Macintosh) ; mluc (v4) à un enregistrement ; text
+  const desc = s => { const b = Buffer.alloc(12 + s.length + 1 + 4 + 4 + 3 + 67); b.write('desc', 0); b.writeUInt32BE(s.length + 1, 8); b.write(s, 12); return b; };
+  const mluc = s => { const u = Buffer.from(s, 'utf16le').swap16(), b = Buffer.alloc(28 + u.length); b.write('mluc', 0); b.writeUInt32BE(1, 8); b.writeUInt32BE(12, 12);
+    b.write('enUS', 16); b.writeUInt32BE(u.length, 20); b.writeUInt32BE(28, 24); u.copy(b, 28); return b; };
   const texte = s => { const b = Buffer.alloc(8 + s.length + 1); b.write('text', 0); b.write(s, 8); return b; };
   const wtpt = xyz(0.9642, 1, 0.8249); if (marq) wtpt.write('rsv!', 4);   // octets réservés non nuls
   const balises = [['wtpt', wtpt], ['rXYZ', marq ? plus(xyz(0.3851, 0.7169, 0.0971), 'xyz-extra-12') : xyz(0.3851, 0.7169, 0.0971)],
     ['gXYZ', xyz(0.4360, 0.2225, 0.0139)], ['bXYZ', xyz(0.1431, 0.0606, 0.7141)], ['rTRC', courbe()], ['gTRC', marq ? para('para-extra-sec') : courbe()],
     ['bTRC', courbe(marq ? 'curv-extra-sec' : '')]];
   if (mode === 'marques') balises.push(['dmnd', desc('Apple Inc.')], ['dmdd', desc('iPhone 15 Pro de Jo')], ['desc', desc('desc-secret')],
-    ['cprt', texte('cprt-secret')], ['prVt', texte('prive-icc-secret')], ['mmod', Buffer.concat([Buffer.from('mmod\0\0\0\0APPL'), Buffer.from('SERIAL-0042')])],
+    ['cprt', mluc('cprt-secret')], ['prVt', texte('prive-icc-secret')], ['mmod', Buffer.concat([Buffer.from('mmod\0\0\0\0APPL'), Buffer.from('SERIAL-0042')])],
     ['vued', desc('Bureau de Jo')]);
   if (mode === 'iec') balises.push(['dmnd', desc('IEC http://www.iec.ch')], ['dmdd', desc('IEC 61966-2.1 Default RGB colour space - sRGB')],
     ['desc', desc('sRGB IEC61966-2.1')], ['cprt', texte('Copyright (c) 1998 Hewlett-Packard Company')], ['vued', desc('Reference Viewing Condition in IEC61966-2.1')]);
-  if (mode === 'p3') balises.push(['desc', desc('Display P3 Gamut with sRGB Transfer')]);
-  if (mode === 'usuel') balises.push(['desc', desc('sRGB')], ['cprt', texte('Google Inc. 2016')]);
+  if (mode === 'p3') balises.push(['desc', mluc('Display P3 Gamut with sRGB Transfer')], ['cprt', mluc('Google Inc. 2016')]);
+  if (mode === 'usuel') balises.push(['desc', mluc('sRGB')], ['cprt', mluc('Google Inc. 2016')]);
+  if (mode === 'vierge') balises.push(['desc', desc('ICC')], ['cprt', texte('ICC')]);   // exactement ce que produit le nettoyage
   const table = Buffer.alloc(4 + 12 * balises.length); table.writeUInt32BE(balises.length, 0);
   let off = 128 + table.length;
   const corps = balises.map(([sig, d], i) => {
@@ -473,13 +477,19 @@ function profilICC(mode = 'marques') {
   const icc = Buffer.concat([ent, table, ...corps, ...(mode === 'marques' ? [Buffer.from('fin-icc-secret')] : [])]); icc.writeUInt32BE(icc.length, 0);
   return icc;
 }
-const sansMarques = o => MARQUES_ICC.every(m => !contient(Buffer.from(o), m)) && !Buffer.from(o).includes(DATE_ICC);
+// Marqueurs cherchés en latin-1 et en UTF-16 gros-boutiste (textes mluc)
+const sansMarques = o => MARQUES_ICC.every(m => !contient(Buffer.from(o), m) && !Buffer.from(o).includes(Buffer.from(m, 'utf16le').swap16()))
+  && !Buffer.from(o).includes(DATE_ICC);
 // Ce qui doit rester d'un profil nettoyé : les données colorimétriques identiques, le même poids, la même table
 function verifierProfil(nettoye, original) {
+  expect(validerIcc(nettoye), 'profil nettoyé conforme').toEqual([]);
   expect(nettoye.length).toBe(original.length);
   expect(nettoye.subarray(0, 24)).toEqual(original.subarray(0, 24));
   const n = original.readUInt32BE(128);
-  expect(nettoye.subarray(128, 132 + 12 * n)).toEqual(original.subarray(128, 132 + 12 * n));
+  const balises = b => Object.fromEntries(Array.from({ length: b.readUInt32BE(128) }, (_, k) => { const e = 132 + 12 * k; return [b.toString('latin1', e, e + 4), [b.readUInt32BE(e + 4), b.readUInt32BE(e + 8)]]; }));
+  const [t0, t1] = [balises(original), balises(nettoye)];
+  for (const sig of ['mmod', 'prVt']) expect(t1[sig], sig + ' retirée de la table').toBeUndefined();
+  for (const sig of Object.keys(t1)) expect(t1[sig], sig + ' : décalage et taille inchangés').toEqual(t0[sig]);
   let vues = 0;
   for (let k = 0; k < n; k++) {
     const e = 132 + 12 * k, sig = original.toString('latin1', e, e + 4), o = original.readUInt32BE(e + 4), s = original.readUInt32BE(e + 8);
@@ -502,6 +512,11 @@ const decoder = (page, octets, type) => page.evaluate(async ({ o, type }) => {
   return { w: b.width, h: b.height, px: [...x.getImageData(0, 0, 1, 1).data] };
 }, { o: [...octets], type });
 const proche = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
+const MESSAGE_REFUS = 'Profil de couleur impossible à nettoyer sans changer les couleurs : utilisez Redimensionner/Convertir, qui convertit en sRGB.';
+// Message de l'erreur levée par nettoyer (null si l'image est acceptée)
+const refus = (page, octets, format) => page.evaluate(async ({ o, format }) => {
+  try { await MPDS.imgMeta.nettoyer(new Uint8Array(o), format); return null; } catch (e) { return e.name === 'Image' ? e.message : 'autre erreur : ' + e.message; }
+}, { o: [...octets], format });
 const nettoyerOctets = (page, octets, format) => page.evaluate(async ({ o, format }) => {
   const r = await MPDS.imgMeta.nettoyer(new Uint8Array(o), format); return { octets: [...r.octets], retires: r.retires };
 }, { o: [...octets], format });
@@ -550,6 +565,8 @@ test('JPEG : profil ICC vierge ou aux champs usuels (date, « sRGB », « Google
   const u = await nettoyerOctets(page, avec);
   expect(u.octets).not.toEqual(avec);                        // la date et les textes sont bien effacés...
   expect(u.retires).toEqual([]);                             // ...sans rien signaler
+  const i = u.octets.findIndex((v, k) => v === 0xFF && u.octets[k + 1] === 0xE2);
+  expect(validerIcc(Buffer.from(u.octets.slice(i + 18, i + 18 + profilICC('usuel').length)))).toEqual([]);
   expect(proche((await decoder(page, u.octets, 'image/jpeg')).px, (await decoder(page, avec, 'image/jpeg')).px)).toBe(true);
 });
 
@@ -562,6 +579,9 @@ test('JPEG : profil ICC en plusieurs segments mal numérotés : profil retiré, 
   expect(sansMarques(n.octets)).toBe(true);
   expect(contient(Buffer.from(n.octets), 'ICC_PROFILE')).toBe(false);
   expect(n.retires).toContain(MESSAGE_ICC);
+  // Le navigateur ignore une suite incohérente : mêmes couleurs avec et sans elle, donc la retirer ne change rien
+  const [a, s] = [await decoder(page, avec, 'image/jpeg'), await decoder(page, (await jpegAvecIcc(page, profilICC(), 1)).sans, 'image/jpeg')];
+  expect(proche(a.px, s.px)).toBe(true);
 });
 
 // PNG : 2 × 1 pixels (rouge, rouge), IDAT et iCCP faits avec zlib côté Node
@@ -618,17 +638,16 @@ test('PNG : profil iCCP illisible (zlib invalide, somme fausse, tronqué) : reti
   }
 });
 
-test('PNG : plusieurs iCCP « bombes » : sortie bornée, vite, un seul iCCP traité (les suivants retirés)', async ({ page }) => {
+test('PNG : plusieurs iCCP « bombes » : refusé vite, sans gonfler la mémoire ; deux profils valides : un seul gardé', async ({ page }) => {
   await ouvrirApp(page);
   const bombe = contenuIccp(Buffer.alloc(64 << 20)), png = pngIcc(bombe, bombe, bombe, bombe, bombe, bombe);   // 64 Mo gonflés chacun, quelques dizaines de ko compressés
-  const { duree, ...n } = await page.evaluate(async o => {   // durée mesurée dans la page : le transfert du fichier n'en fait pas partie
-    const t0 = performance.now(), r = await MPDS.imgMeta.nettoyer(new Uint8Array(o), 'png');
-    return { duree: performance.now() - t0, octets: [...r.octets], retires: r.retires };
+  const { duree, message } = await page.evaluate(async o => {   // durée mesurée dans la page : le transfert du fichier n'en fait pas partie
+    const t0 = performance.now();
+    try { await MPDS.imgMeta.nettoyer(new Uint8Array(o), 'png'); return { duree: performance.now() - t0, message: null }; }
+    catch (e) { return { duree: performance.now() - t0, message: e.message }; }
   }, [...png]);
   expect(duree).toBeLessThan(1000);
-  expect(n.octets.length).toBeLessThan(png.length);
-  expect(compte(Buffer.from(n.octets), 'iCCP')).toBe(0);
-  expect(n.retires).toContain(MESSAGE_ICC);
+  expect(message).toBe(MESSAGE_REFUS);   // valide mais trop gros : le retirer changerait peut-être les couleurs
   // Deux profils valides : le premier est gardé (nettoyé), le second retiré
   const deux = await nettoyerPng(page, pngIcc(contenuIccp(profilICC('usuel'), 'sRGB'), contenuIccp(profilICC('usuel'), 'sRGB')));
   expect(compte(Buffer.from(deux.octets), 'iCCP')).toBe(1);
@@ -655,14 +674,12 @@ test('JPEG et PNG : profils sRGB de HP / IEC et P3 de Chrome (champs usuels) : n
   }
 });
 
-test('JPEG : profil ICC fabriqué (balise dans l\'en-tête, dans la table, ou plus grande que le profil) : retiré en entier, signalé', async ({ page }) => {
+test('JPEG : profil ICC fabriqué (balise dans l\'en-tête, dans la table, ou plus grande que le profil) : image refusée, rien de produit', async ({ page }) => {
   await ouvrirApp(page);
   for (const [champ, valeur] of [[136, 0], [136, 140], [140, 0xFFFF]]) {   // offset 0, offset dans la table, taille démesurée de la 1re balise
     const icc = profilICC(); icc.writeUInt32BE(valeur, champ);
     const { avec } = await jpegAvecIcc(page, icc, 1);
-    const n = await nettoyerOctets(page, avec);
-    expect(contient(Buffer.from(n.octets), 'ICC_PROFILE'), String([champ, valeur])).toBe(false);
-    expect(n.retires).toContain(MESSAGE_ICC);
+    expect(await refus(page, avec), String([champ, valeur])).toBe(MESSAGE_REFUS);
   }
 });
 
@@ -681,4 +698,67 @@ test('JPEG : le profil sRGB du navigateur (courbes « para ») garde ses couleur
   expect(r.profil).toBe(true);
   expect(r.apres).toEqual(r.avant);
   expect(r.retires).toEqual([]);
+});
+
+// ---- Refus quand le profil ne peut pas être nettoyé sans changer les couleurs ----
+const iccDeJpeg = o => {   // profil recollé d'un JPEG (segments APP2 dans l'ordre)
+  const b = Buffer.from(o), morceaux = [];
+  for (let i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1')); i >= 0; i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1'), i + 1)) morceaux.push(b.subarray(i + 14, i - 2 + b.readUInt16BE(i - 2)));
+  return Buffer.concat(morceaux);
+};
+const profilsWindows = ['sRGB Color Space Profile.icm', 'rtings-icc-profile.icm'].map(f => 'C:/Windows/System32/spool/drivers/color/' + f).filter(f => fs.existsSync(f));
+
+test('conformité : le profil sRGB du navigateur, ceux de Windows (HP / IEC, rtings) et les fabriqués restent des profils valides, avec les mêmes couleurs', async ({ page }) => {
+  await ouvrirApp(page);
+  const chrome = await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }); c.getContext('2d').fillRect(0, 0, 8, 8);
+    const o = new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.95))).arrayBuffer());
+    return { avant: [...o], apres: [...(await MPDS.imgMeta.nettoyer(o)).octets] };
+  });
+  expect(validerIcc(iccDeJpeg(chrome.avant)), 'profil du navigateur avant (témoin du validateur)').toEqual([]);
+  expect(validerIcc(iccDeJpeg(chrome.apres)), 'profil du navigateur après').toEqual([]);
+  for (const mode of ['marques', 'usuel', 'iec', 'p3', 'vierge']) {
+    const icc = profilICC(mode), { avec } = await jpegAvecIcc(page, icc, 1);
+    const n = await nettoyerOctets(page, avec);
+    if (mode !== 'marques') expect(validerIcc(icc), mode + ' : le profil de test est lui-même valide').toEqual([]);   // « marques » a des octets réservés non nuls exprès
+    expect(validerIcc(iccDeJpeg(n.octets)), mode).toEqual([]);
+    expect(proche((await decoder(page, n.octets, 'image/jpeg')).px, (await decoder(page, avec, 'image/jpeg')).px), mode + ' : couleurs').toBe(true);
+  }
+  for (const f of profilsWindows) {
+    const icc = fs.readFileSync(f), { avec } = await jpegAvecIcc(page, icc, 1), n = await nettoyerOctets(page, avec);
+    expect(validerIcc(icc), f + ' (témoin)').toEqual([]);
+    expect(validerIcc(iccDeJpeg(n.octets)), f).toEqual([]);
+    expect(proche((await decoder(page, n.octets, 'image/jpeg')).px, (await decoder(page, avec, 'image/jpeg')).px), f + ' : couleurs').toBe(true);
+    if (/sRGB Color Space/.test(f)) expect(n.retires, 'profil HP / IEC silencieux').toEqual([]);
+  }
+});
+
+for (const absentes of [['DecompressionStream', 'CompressionStream'], ['CompressionStream']]) test(`PNG Display P3 réel, ${absentes.join(' et ')} absent(s) : image refusée avec le message, rien produit, les autres images du lot traitées`, async ({ page }) => {
+  await ouvrirImages(page);
+  const p3 = await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 4, height: 2 }), x = c.getContext('2d', { colorSpace: 'display-p3' });
+    x.fillStyle = 'color(display-p3 0 1 0)'; x.fillRect(0, 0, 4, 2);
+    return [...new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/png'))).arrayBuffer())];
+  });
+  expect(Buffer.from(p3).includes('iCCP'), 'le navigateur écrit bien un iCCP pour un canvas P3').toBe(true);
+  await page.evaluate(noms => { for (const n of noms) delete window[n]; }, absentes);   // navigateur ancien
+  await page.locator('#img-fichier').setInputFiles([{ name: 'p3.png', mimeType: 'image/png', buffer: Buffer.from(p3) },
+    { name: 'simple.png', mimeType: 'image/png', buffer: pngIcc() }]);
+  await traiter(page);
+  await expect(page.locator('#img-etat')).toContainText('1 image traitée, 1 en échec');
+  await expect(page.locator('.img-erreur')).toHaveText(MESSAGE_REFUS);
+  await expect(page.locator('.img-resultat')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Télécharger/ })).toHaveCount(1);   // pas de fichier pour l'image refusée
+});
+
+test('PNG : profil de plus de 2 Mo (lisible) ou fabriqué : image refusée, jamais retirée en silence', async ({ page }) => {
+  await ouvrirApp(page);
+  const gros = Buffer.concat([profilICC('vierge'), Buffer.alloc(3 << 20)]); gros.writeUInt32BE(gros.length, 0);
+  expect(await refus(page, pngIcc(contenuIccp(gros, 'ICC')), 'png')).toBe(MESSAGE_REFUS);
+  const fabrique = profilICC('vierge'); fabrique.writeUInt32BE(0, 136);   // offset de la 1re balise dans l'en-tête
+  expect(await refus(page, pngIcc(contenuIccp(fabrique, 'ICC')), 'png')).toBe(MESSAGE_REFUS);
+  const petit = profilICC('vierge');   // desc obligatoire trop petite pour une structure valide : profil irréparable
+  for (let k = 0; k < petit.readUInt32BE(128); k++) if (petit.toString('latin1', 132 + 12 * k, 136 + 12 * k) === 'desc') petit.writeUInt32BE(20, 140 + 12 * k);
+  expect(await refus(page, pngIcc(contenuIccp(petit, 'ICC')), 'png')).toBe(MESSAGE_REFUS);
+  expect(await refus(page, pngIcc(contenuIccp(profilICC('vierge'), 'ICC')), 'png'), 'témoin : profil sain accepté').toBeNull();
 });
