@@ -324,7 +324,8 @@ function tableauPptx(xml) {
 }
 
 const TYPES_IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
-                      svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf' };
+                      svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf',
+                      webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon' };
 
 // Extension d'une image d'après son NOM d'entrée d'archive (libre : « img.png)[x](…) ») : seulement celles de la table, sinon « bin »
 const extensionSure = nom => { const e = (String(nom).split('.').pop() || '').toLowerCase(); return TYPES_IMAGE[e] ? e : 'bin'; };

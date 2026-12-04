@@ -285,3 +285,21 @@ test('ftp:// dans le texte HTML, ODT et l\'objet d\'un courriel (D3 bis) : aucun
   expect(mds.length).toBe(3);
   expect(await mauvaisesCibles(page, mds)).toEqual([]);
 });
+
+test('.epub : les images WebP et AVIF gardent leur extension, dans le lien Markdown et dans le ZIP', async ({ page }) => {
+  const r = await page.evaluate(async ({ FAB_EPUB }) => {
+    (0, eval)(FAB_EPUB);
+    resultats = [];
+    await traiterFichiers([await epubTest('w.epub', '<p><img src="a.webp" alt="w"/></p><p><img src="b.avif" alt="v"/></p><p><img src="c.png" alt="p"/></p>',
+      { 'OEBPS/a.webp': Fab.PNG_B64, 'OEBPS/b.avif': Fab.PNG_B64, 'OEBPS/c.png': Fab.PNG_B64 })]);
+    let blob = null;
+    window.telechargerBlob = b => { blob = b; };
+    await genererZip();
+    const zip = await JSZip.loadAsync(blob);
+    return { md: resultats[0].md, fichiers: Object.keys(zip.files), images: resultats[0].images.map(i => i.type) };
+  }, { FAB_EPUB });
+  const liens = [...r.md.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map(m => m[1]);
+  expect(liens.map(l => l.split('.').pop())).toEqual(['webp', 'avif', 'png']);
+  for (const l of liens) expect(r.fichiers).toContain(l);
+  expect(r.images).toEqual(['image/webp', 'image/avif', 'image/png']);
+});
