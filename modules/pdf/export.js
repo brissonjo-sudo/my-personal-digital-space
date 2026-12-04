@@ -51,7 +51,7 @@
   // Annotations qui portent un fichier, un son, une vidéo ou un média riche : retirées des pages gardées (leur fichier voyagerait avec elles).
   // Actions : seules /GoTo et /URI restent (sans chaîne /Next) ; /AA, /Launch, JavaScript, /SubmitForm, /GoToR… sont retirés. perdus : reçoit ce qui disparaît.
   const ANNOTS_RETIREES = ['/FileAttachment', '/Sound', '/Movie', '/RichMedia', '/3D', '/Screen'];
-  const CLES_JOINTES = ['FS', 'EF', 'RichMediaContent', 'Sound', 'Movie', '3DD', 'AF'];
+  const CLES_JOINTES = ['FS', 'AF'];   // les autres clés de fichier ou de média sont retirées par le schéma (ressources.js)
   const ACTIONS_SURES = ['/GoTo', '/URI'];
   function isoler(lecteur, gardees, caviarde, avis, nom, perdus) {
     const { PDFDict, PDFArray, PDFRef, PDFName, PDFStream } = PDFLib, ctx = lecteur.context;
@@ -125,6 +125,8 @@
       if (page.has(PDFName.of('AF'))) { page.delete(PDFName.of('AF')); perdus.add('les pièces jointes'); }
       nettoyer(page, ['/Parent', '/Annots', '/Contents', '/Resources']);   // /Parent : retiré par copyPages lui-même
     }
+    // Étape 1 du schéma : tout objet et toute clé hors des types de dessin connus sont retirés des pages gardées (ressources.js)
+    return MPDS.pdfRessources.assainir(ctx, [...garde.keys()]);
   }
 
   // Garde-fou : une page caviardée ne contient QUE son image (ni police, ni texte, ni annotation, ni autre dessin)
@@ -190,7 +192,7 @@
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
       const gardees = miennes.map(p => p.index);
       MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees);   // formulaire rempli puis aplati
-      isoler(lecteur, gardees, caviarde, avis, src.nom, perdus);
+      const calquesUtilises = isoler(lecteur, gardees, caviarde, avis, src.nom, perdus);
       const cat = lecteur.catalog;
       let info = {}; try { info = (await src.doc.getMetadata()).info || {}; } catch { /* source sans PDF.js : pas d'avis */ }
       if (info.EncryptFilterName) avisSource.add('La protection du fichier (mot de passe propriétaire, restrictions d\'usage) n\'est pas conservée.');
@@ -209,12 +211,12 @@
         const ref = copieur.copy(lecteur.getPage(p.index).ref);
         copies.set(p, PDFPage.of(sortie.context.lookup(ref), ref, sortie));
       }
-      // Calques : copiés avec le même copieur, seulement ceux que les pages gardées utilisent (déjà copiés) ; l'état OFF est conservé
+      // Calques : copiés avec le même copieur, seulement ceux que le schéma atteint depuis les pages gardées ; l'état OFF est conservé
       // (sans cela, un calque caché devient visible). shortcut : /Order, /RBGroups, /AS et les configurations alternatives ne sont pas recopiés.
       const oc = cat.lookup(PDFName.of('OCProperties')), refs = (dic, cle) => { const a = dic instanceof PDFDict && dic.lookup(PDFName.of(cle)); return a instanceof PDFArray ? a.asArray() : []; };
       if (oc instanceof PDFDict) {
         const conf = oc.lookup(PDFName.of('D')), off = refs(conf, 'OFF'), on = refs(conf, 'ON'), base = conf instanceof PDFDict && String(conf.lookup(PDFName.of('BaseState')));
-        for (const r of refs(oc, 'OCGs').filter(x => copieur.traversedObjects.has(x))) {
+        for (const r of refs(oc, 'OCGs').filter(x => calquesUtilises.has(lecteur.context.lookup(x)) && copieur.traversedObjects.has(x))) {
           const n = copieur.traversedObjects.get(r);
           calques.push(n);
           if (base === '/OFF' ? !on.includes(r) : off.includes(r)) calquesOff.push(n);
@@ -235,10 +237,8 @@
     const retire = [...new Set(pages.map(p => p.source))].some(s => s.doc && new Set(pages.filter(p => p.source === s).map(p => p.index)).size < s.doc.numPages);
     if (caviarde || retire) {
       await sortie.flush();   // les images incorporées à l'instant (signature, tampon) existent dans le contexte
-      let o;
-      try { o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages()); }
-      catch (err) { if (caviarde || !(err instanceof MPDS.pdfRessources.Illisible)) throw err; o = null; }   // contenu illisible sans caviardage : déjà signalé par isoler
-      const orphelins = o ? [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire'), o.autres && o.autres + (o.autres > 1 ? ' autres flux' : ' autre flux')].filter(Boolean) : [];
+      const o = MPDS.pdfRessources.controler(sortie.context, sortie.getPages());   // un contenu illisible garde ses ressources, sans désactiver le contrôle
+      const orphelins = [o.images && o.images + (o.images > 1 ? ' images' : ' image'), o.formes && o.formes + (o.formes > 1 ? ' formulaires' : ' formulaire'), o.autres && o.autres + (o.autres > 1 ? ' autres objets' : ' autre objet')].filter(Boolean);
       if (orphelins.length) throw new Error((caviarde ? 'Caviardage' : 'Retrait de pages') + ' impossible à garantir : le fichier contiendrait ' + orphelins.join(' et ') + ' qu\'aucune page n\'affiche. Export refusé.');
     }
     // Garde-fou de confidentialité : aucune page hors de celles demandées ne doit voyager dans le fichier

@@ -63,6 +63,12 @@ test.beforeEach(async ({ page }) => {
       const r = pts.map(([x, y]) => [...g.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3));
       d.destroy(); return r;
     };
+    V.rendu = async (octets, n = 1) => {   // pixels de la page n à l'échelle 1
+      const d = await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise, p = await d.getPage(n), vue = p.getViewport({ scale: 1 });
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.round(vue.width), height: Math.round(vue.height) }), g = cv.getContext('2d');
+      await p.render({ canvasContext: g, viewport: vue }).promise;
+      d.destroy(); return Array.from(g.getImageData(0, 0, cv.width, cv.height).data);
+    };
     V.base = async () => {   // 2 pages 200×200, police maison
       const d = await L.PDFDocument.create(), ctx = d.context, N = L.PDFName.of.bind(L.PDFName);
       const police = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' }));
@@ -134,8 +140,6 @@ test('B2 : une clé privée d\'une page, d\'une police, d\'une image ou d\'un fo
   for (const [n, x] of Object.entries(r)) for (const m of ['cav', 'ext']) {
     expect([n, m, x[m].erreur ? 'refus' : x[m].restes]).toEqual([n, m, x[m].erreur ? 'refus' : []]);
   }
-  // sur une clé privée, le refus est la règle (le flux n'est justifié par aucun chemin de dessin)
-  for (const n of ['page→contenuP2', 'police→imageP2', 'image→contenuP2', 'forme→imageP2']) for (const m of ['cav', 'ext']) expect([n, m, !!r[n][m].erreur]).toEqual([n, m, true]);
 });
 
 test('B2 : pas de faux refus sur un PDF ordinaire (image à /Metadata, espace ICC, motif, police Type0 à /CIDSet, apparence d\'annotation)', async ({ page }) => {
@@ -152,16 +156,18 @@ test('B2 : pas de faux refus sur un PDF ordinaire (image à /Metadata, espace IC
     const f0 = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'X', Encoding: 'Identity-H', ToUnicode: ctx.register(ctx.flateStream('TOUNI')),
       DescendantFonts: [ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'X', FontDescriptor: fd, CIDToGIDMap: ctx.register(ctx.flateStream('GIDMAP')) })] }));
     p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police, F0: f0 }, XObject: { Im1: im, Fm1: fm }, ColorSpace: { Cs1: [N('ICCBased'), icc] } }));
-    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 20 0 0 20 10 20 cm /Im1 Do Q /Fm1 Do /Cs1 cs 0.5 sc 0 0 5 5 re f')));
+    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET BT /F0 12 Tf 10 100 Td <0001> Tj ET q 20 0 0 20 10 20 cm /Im1 Do Q /Fm1 Do /Cs1 cs 0.5 sc 0 0 5 5 re f')));
     p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [50, 50, 60, 60], AP: { N: ap } }))]));
     const src = await V.source(d), res = {};
     for (const [m, pages] of [['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]], ['ext', [V.p(src, 0)]]]) {
       const e = await V.exp(pages);
-      res[m] = { erreur: e.erreur, pages: e.o ? (await (await MPDS.pdfjs.ouvrir(e.o.slice().buffer)).promise).numPages : 0 };
+      res[m] = { erreur: e.erreur, pages: e.o ? (await (await MPDS.pdfjs.ouvrir(e.o.slice().buffer)).promise).numPages : 0,
+        gardes: e.o ? V.restes(await V.fuites(e.o, ['ICCPROFIL', 'MASQUE', 'FONTE', 'CIDSET', 'TOUNI', 'GIDMAP', 'IMAGEOK'])).length : 0, retires: e.o ? V.restes(await V.fuites(e.o, ['XMPIMG', 'PIECEFORME'])) : null };
     }
     return res;
   });
-  expect(r).toEqual({ cav: { pages: 2 }, ext: { pages: 1 } });
+  // les flux légitimes (ICC, masque, police) restent ; les métadonnées et /PieceInfo ne voyagent pas
+  expect(r).toEqual({ cav: { pages: 2, gardes: 7, retires: [] }, ext: { pages: 1, gardes: 7, retires: [] } });
 });
 
 test('B3 : en extraction, un repli « garder en cas de doute » ne garde pas l\'image homonyme de la page retirée', async ({ page }) => {
@@ -296,4 +302,239 @@ test('B9 : /PieceInfo, /Metadata et /Thumb de la page gardée ne voyagent pas, m
   });
   expect(Object.values(r.source).every(x => x.length)).toBe(true);
   for (const m of ['cav', 'ext']) expect([m, r[m].erreur, r[m].restes]).toEqual([m, undefined, []]);
+});
+
+test('B2 : dernier recours, controler() compte tout objet que le schéma n\'atteint pas depuis une page (flux, dictionnaire, chaîne)', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const sortie = {};
+    for (const cas of ['temoin', 'fluxPrive', 'dictPrive', 'imagePrivee', 'cleConnueMalTypee']) {
+      const { d, ctx, N, S, police, p1 } = await V.base();
+      if (cas === 'fluxPrive') p1.node.set(N('Xyz'), ctx.register(ctx.flateStream('S_PRIVE')));
+      if (cas === 'dictPrive') p1.node.set(N('Xyz'), ctx.register(ctx.obj({ Texte: S('S_PRIVE') })));
+      if (cas === 'imagePrivee') p1.node.set(N('Xyz'), V.image(ctx, 'S_PRIVE'));
+      if (cas === 'cleConnueMalTypee') ctx.lookup(police).set(N('FontDescriptor'), ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 1, 1], Contents: S('S_PRIVE') })));
+      sortie[cas] = MPDS.pdfRessources.controler(ctx, d.getPages());
+    }
+    return sortie;
+  });
+  expect(r.temoin).toEqual({ images: 0, formes: 0, autres: 0 });
+  expect(r.fluxPrive.autres).toBe(2);   // le flux, et la clé qui y mène
+  expect(r.dictPrive.autres).toBe(2);
+  expect(r.imagePrivee.images).toBe(1);
+  expect(r.cleConnueMalTypee.autres).toBeGreaterThan(0);
+});
+
+test('B2 (contournements du vérificateur) : clés de structure détournées vers le contenu ou l\'image de la page retirée : la clé est retirée', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const cas = [
+      ['police/N', (o, v, N, ctx) => ctx.lookup(o.police).set(N('N'), v)], ['police/D', (o, v, N, ctx) => ctx.lookup(o.police).set(N('D'), v)],
+      ['police/R', (o, v, N, ctx) => ctx.lookup(o.police).set(N('R'), v)], ['police/G', (o, v, N, ctx) => ctx.lookup(o.police).set(N('G'), v)],
+      ['police/Font', (o, v, N, ctx) => ctx.lookup(o.police).set(N('Font'), v)], ['police/Function', (o, v, N, ctx) => ctx.lookup(o.police).set(N('Function'), v)],
+      ['police/Encoding', (o, v, N, ctx) => ctx.lookup(o.police).set(N('Encoding'), v)], ['police/ToUnicode', (o, v, N, ctx) => ctx.lookup(o.police).set(N('ToUnicode'), v)],
+      ['police/N-imbrique', (o, v, N, ctx) => ctx.lookup(o.police).set(N('N'), ctx.obj({ X: { Y: v } }))],
+      ['image/Mask', (o, v, N, ctx) => ctx.lookup(o.im1).dict.set(N('Mask'), v)], ['image/SMask', (o, v, N, ctx) => ctx.lookup(o.im1).dict.set(N('SMask'), v)],
+      ['page/Group', (o, v, N, ctx) => o.p1.node.set(N('Group'), ctx.obj({ S: 'Transparency', CS: v }))],
+      ['police/FontDescriptor', (o, v, N, ctx) => ctx.lookup(o.police).set(N('FontDescriptor'), ctx.obj({ FontFile2: v }))],
+      ['apparence-etat', (o, v, N, ctx) => o.p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [50, 50, 60, 60], AP: { N: { On: o.ap, Off: v } }, AS: 'On' }))]))],
+    ];
+    for (const [nom, poser] of cas) for (const cible of ['contenuP2', 'imageP2']) {
+      const { d, ctx, N, police, p1, p2 } = await V.base();
+      const im1 = V.image(ctx, 'PUBLIQUE'), im2 = V.image(ctx, 'S_A_IMG');
+      const ap = ctx.register(ctx.flateStream('0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] }));
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im1: im1 } }));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 20 0 0 20 10 20 cm /Im1 Do Q')));
+      const c2 = ctx.register(ctx.flateStream('BT /F1 12 Tf 10 100 Td (S_A_TXT) Tj ET q 20 0 0 20 100 20 cm /Im2 Do Q'));
+      p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im2: im2 } }));
+      p2.node.set(N('Contents'), c2);
+      poser({ police, im1, p1, ap }, cible === 'contenuP2' ? c2 : im2, N, ctx);
+      const m = await V.deuxModes(await V.source(d), ['S_A_TXT', 'S_A_IMG']);
+      out[nom + '→' + cible] = V.sans({ cav: m.cav.erreur || m.cav.restes, ext: m.ext.erreur || m.ext.restes });
+    }
+    return out;
+  });
+  expect(Object.keys(r).length).toBe(28);
+  for (const [n, x] of Object.entries(r)) for (const m of ['cav', 'ext']) expect([n, m, Array.isArray(x[m]) ? x[m] : 'refus']).toEqual([n, m, Array.isArray(x[m]) ? [] : 'refus']);
+});
+
+test('B2 (contournements) : annotation, dictionnaire ou calque de la page retirée désignés par une clé privée ; motif de dégradé à /Resources', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const variante of ['annotSansP', 'annotAvecP', 'dictPrive', 'ocgP2']) {
+      const { d, ctx, N, S, police, p1, p2 } = await V.base();
+      let cible;
+      if (variante.startsWith('annot')) {
+        cible = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [0, 0, 10, 10], Contents: S('S_B_NOTE_P2'), ...(variante === 'annotAvecP' ? { P: p2.ref } : {}) }));
+        p2.node.set(N('Annots'), ctx.obj([cible]));
+      } else if (variante === 'dictPrive') {
+        cible = ctx.register(ctx.obj({ Private: S('S_B_PRIVE_P2') }));
+        p2.node.set(N('PieceInfo'), ctx.obj({ App: { LastModified: S('D:2026'), Private: cible } }));
+      } else {
+        cible = ctx.register(ctx.obj({ Type: 'OCG', Name: S('S_B_CALQUE_P2') }));
+        p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Properties: { oc2: cible } }));
+        p2.node.set(N('Contents'), ctx.register(ctx.flateStream('/OC /oc2 BDC 0 0 0 rg 50 20 80 40 re f EMC')));
+        d.catalog.set(N('OCProperties'), ctx.obj({ OCGs: [cible], D: { OFF: [cible] } }));
+      }
+      ctx.lookup(police).set(N('Xyz'), cible);
+      const m = await V.deuxModes(await V.source(d), ['S_B_NOTE_P2', 'S_B_PRIVE_P2', 'S_B_CALQUE_P2']);
+      out[variante] = V.sans({ cav: m.cav.erreur || m.cav.restes, ext: m.ext.erreur || m.ext.restes });
+    }
+    const { d, ctx, N, police, p1, p2 } = await V.base();
+    const im2 = V.image(ctx, 'S_C_IMG');
+    const sh = ctx.obj({ ShadingType: 2, ColorSpace: 'DeviceRGB', Coords: [0, 0, 200, 0], Function: { FunctionType: 2, Domain: [0, 1], C0: [1, 0, 0], C1: [0, 0, 1], N: 1 } });
+    const pat = ctx.register(ctx.obj({ Type: 'Pattern', PatternType: 2, Shading: sh, Resources: { XObject: { Im2: im2 } } }));
+    p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Pattern: { P0: pat } }));
+    p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET /Pattern cs /P0 scn 0 0 50 50 re f')));
+    p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im2: im2 } }));
+    p2.node.set(N('Contents'), ctx.register(ctx.flateStream('q 50 0 0 50 0 0 cm /Im2 Do Q')));
+    const m = await V.deuxModes(await V.source(d), ['S_C_IMG']);
+    out.degrade = V.sans({ cav: m.cav.erreur || m.cav.restes, ext: m.ext.erreur || m.ext.restes });
+    return out;
+  });
+  for (const [n, x] of Object.entries(r)) for (const m of ['cav', 'ext']) expect([n, m, x[m]]).toEqual([n, m, []]);
+});
+
+test('défaut 6 : un contenu illisible ne désactive pas le contrôle des autres pages', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const sortie = {};
+    for (const propres of [false, true]) {   // propres : la page illisible a ses propres ressources (elle ne déclare pas l'image)
+      const { d, ctx, N, police, p1, p2 } = await V.base();
+      const p3 = d.addPage([200, 200]);
+      d.catalog.Pages().set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Im2: V.image(ctx, 'S_D_IMG') } }));
+      for (const p of [p1, p2, p3]) p.node.delete(N('Resources'));
+      if (propres) p3.node.set(N('Resources'), ctx.obj({}));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET BX /Im2 zz EX')));
+      p2.node.set(N('Contents'), ctx.register(ctx.flateStream('q 50 0 0 50 0 0 cm /Im2 Do Q')));
+      p3.node.set(N('Contents'), ctx.register(ctx.stream('xx', { Filter: 'FiltreInconnu' })));
+      const src = await V.source(d), e = await V.exp([V.p(src, 0), V.p(src, 2)]);
+      sortie[propres ? 'propres' : 'heritees'] = { erreur: e.erreur, avis: e.avis.join(' '), restes: e.o ? V.restes(await V.fuites(e.o, ['S_D_IMG'])) : null };
+    }
+    return sortie;
+  });
+  expect(r.propres.erreur).toContain('impossible à garantir');   // la page 1 garde Im2 par un repli : refusé malgré la page 3 illisible
+  expect(r.heritees.erreur).toBeUndefined();   // la page 3 déclare Im2 et son contenu ne se lit pas : ses ressources sont gardées, avec avis
+  expect(r.heritees.avis).toContain('ne peut pas être lu');
+});
+
+test('E : signature dont le widget est séparé du champ (/Kids) : pas d\'aplat, avis, aucun marqueur', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, S, p1 } = await V.base();
+    const sig = ctx.register(ctx.obj({ Type: 'Sig', Filter: 'Adobe.PPKLite', SubFilter: 'adbe.pkcs7.detached', Name: S('S_E_SIGNATAIRE'), Cert: PDFLib.PDFHexString.fromText('S_E_CERTX'),
+      Contents: PDFLib.PDFHexString.fromText('S_E_CERT'), ByteRange: [0, 10, 20, 10], M: S('D:20261201') }));
+    const ap = ctx.register(ctx.flateStream('0 0 0 rg 0 0 100 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 40] }));
+    const champ = ctx.nextRef();
+    const w = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', Parent: champ, Rect: [20, 20, 120, 60], P: p1.ref, F: 4, AP: { N: ap } }));
+    ctx.assign(champ, ctx.obj({ FT: 'Sig', T: S('Signature1'), V: sig, Kids: [w] }));
+    p1.node.set(N('Annots'), ctx.obj([w]));
+    d.catalog.set(N('AcroForm'), ctx.obj({ Fields: [champ], SigFlags: 3 }));
+    const src = await V.source(d), res = {};
+    for (const [m, pages] of [['enregistrer', [V.p(src, 0), V.p(src, 1)]], ['extraire', [V.p(src, 0)]]]) {
+      const e = await V.exp(pages);
+      res[m] = { erreur: e.erreur, avis: e.avis.join(' '), sortie: (await V.pixels(e.o, 1, [[70, 160]]))[0], restes: V.restes(await V.fuites(e.o, ['S_E_SIGNATAIRE', 'S_E_CERT'])) };
+    }
+    return res;
+  });
+  for (const m of ['enregistrer', 'extraire']) {
+    expect([m, r[m].erreur, r[m].restes]).toEqual([m, undefined, []]);
+    expect(r[m].sortie.every(v => v > 200)).toBe(true);
+    expect(r[m].avis).toContain('signature électronique');
+  }
+});
+
+test('F : fichiers incorporés par d\'autres voies (/AF d\'un XObject, du catalogue, d\'une annotation, /FS, clé de page) : jamais dans le fichier', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const variante of ['formeAF', 'imageAF', 'catalogueAF', 'collection', 'annotSquareAF', 'annotSquareFS', 'pageXyzFilespec']) {
+      const { d, ctx, N, S, police, p1 } = await V.base();
+      const ef = ctx.register(ctx.flateStream('Joint : S_F_' + variante, { Type: 'EmbeddedFile' }));
+      const fsp = ctx.register(ctx.obj({ Type: 'Filespec', F: S('j.txt'), UF: S('j.txt'), EF: { F: ef }, AFRelationship: 'Data' }));
+      const fm = ctx.register(ctx.flateStream('0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] }));
+      const im1 = V.image(ctx, 'PUBLIQUE');
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { Fm1: fm, Im1: im1 } }));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET /Fm1 Do q 9 0 0 9 0 0 cm /Im1 Do Q')));
+      if (variante === 'formeAF') ctx.lookup(fm).dict.set(N('AF'), ctx.obj([fsp]));
+      if (variante === 'imageAF') ctx.lookup(im1).dict.set(N('AF'), ctx.obj([fsp]));
+      if (variante === 'catalogueAF') d.catalog.set(N('AF'), ctx.obj([fsp]));
+      if (variante === 'collection') { d.catalog.set(N('Collection'), ctx.obj({ Type: 'Collection', D: fsp })); d.catalog.set(N('Names'), ctx.obj({ EmbeddedFiles: { Names: [S('j.txt'), fsp] } })); }
+      if (variante === 'annotSquareAF') p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [5, 5, 9, 9], AF: [fsp] }))]));
+      if (variante === 'annotSquareFS') p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [5, 5, 9, 9], FS: fsp }))]));
+      if (variante === 'pageXyzFilespec') p1.node.set(N('Xyz'), fsp);
+      const src = await V.source(d), M = ['S_F_' + variante], res = { source: V.restes(await V.fuites(src.brut, M)) };
+      for (const [m, pages] of [['enregistrer', [V.p(src, 0), V.p(src, 1)]], ['extraire', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]]]) {
+        const e = await V.exp(pages);
+        res[m] = e.erreur ? 'REFUS' : V.restes(await V.fuites(e.o, M));
+      }
+      out[variante] = res;
+    }
+    return out;
+  });
+  for (const [n, x] of Object.entries(r)) {
+    expect([n, x.source.length]).toEqual([n, 1]);
+    for (const m of ['enregistrer', 'extraire', 'cav']) expect([n, m, x[m] === 'REFUS' ? [] : x[m]]).toEqual([n, m, []]);
+  }
+});
+
+test('B2 : pas de faux refus, même rendu (/Properties à /Metadata, /Metadata de contenu et d\'apparence, /RC en flux, /Colorants, /OutputIntents, /AF et /Ref d\'un XObject)', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const variante of ['proprietesPage', 'proprietesForme', 'contenuMetadata', 'apparenceMetadata', 'apparencePieceInfo', 'annotRC', 'deviceNColorants', 'pageOutputIntents', 'formeAF', 'formeRef', 'proprietesOCG', 'temoin']) {
+      const { d, ctx, N, S, police, p1 } = await V.base();
+      const flux = m => ctx.register(ctx.flateStream(m));
+      const meta = () => ctx.register(ctx.flateStream('<x:xmpmeta/>', { Type: 'Metadata', Subtype: 'XML' }));
+      const fsp = () => ctx.register(ctx.obj({ Type: 'Filespec', F: S('x.pdf'), EF: { F: ctx.register(ctx.flateStream('%PDF', { Type: 'EmbeddedFile' })) } }));
+      let contenu = 'BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET 0.5 g 20 20 30 30 re f', res = { Font: { F1: police } }, annots = null;
+      const cDict = {}, formeRes = {};
+      if (variante === 'proprietesPage') { res.Properties = { MC0: { MCID: 0, Xyz: meta() }, MC1: ctx.register(ctx.obj({ Lang: S('fr') })) }; contenu += ' /Span /MC0 BDC EMC /Span /MC1 BDC EMC'; }
+      if (variante === 'proprietesOCG') { const ocg = ctx.register(ctx.obj({ Type: 'OCG', Name: S('Calque'), Usage: { CreatorInfo: { Creator: S('x'), Subtype: 'Artwork' } } })); res.Properties = { OC0: ocg }; contenu += ' /OC /OC0 BDC 0 0 0 rg 60 60 20 20 re f EMC'; }
+      if (variante === 'proprietesForme') { formeRes.Properties = { MC0: { Metadata: meta() } }; }
+      if (variante === 'contenuMetadata') cDict.Metadata = meta();
+      if (variante.startsWith('apparence')) {
+        const ap = ctx.register(ctx.flateStream('1 0 0 rg 0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10], ...(variante === 'apparenceMetadata' ? { Metadata: meta() } : { PieceInfo: { App: { LastModified: S('D:2026'), Private: flux('x') } } }) }));
+        annots = [ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [50, 50, 60, 60], AP: { N: ap } }))];
+      }
+      if (variante === 'annotRC') annots = [ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'FreeText', Rect: [50, 50, 90, 60], DA: S('/Helv 10 Tf 0 g'), RC: flux('<body>x</body>') }))];
+      if (variante === 'deviceNColorants') {
+        const fn = () => ctx.register(ctx.flateStream('{ pop 0 0 0 }', { FunctionType: 4, Domain: [0, 1], Range: [0, 1, 0, 1, 0, 1] }));
+        const sep = ctx.obj([N('Separation'), N('Spot'), N('DeviceRGB'), fn()]);
+        res.ColorSpace = { CsN: [N('DeviceN'), [N('Spot')], N('DeviceRGB'), fn(), { Subtype: 'NChannel', Colorants: { Spot: sep } }] };
+        contenu += ' /CsN cs 0.5 scn 70 70 5 5 re f';
+      }
+      if (variante === 'pageOutputIntents') p1.node.set(N('OutputIntents'), ctx.obj([{ Type: 'OutputIntent', S: 'GTS_PDFX', DestOutputProfile: ctx.register(ctx.flateStream('ICC', { N: 3 })) }]));
+      if (variante === 'formeAF' || variante === 'formeRef' || variante === 'proprietesForme') {
+        const fm = ctx.register(ctx.flateStream('1 0 0 rg 80 80 10 10 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200], Resources: formeRes,
+          ...(variante === 'formeAF' ? { AF: [fsp()] } : variante === 'formeRef' ? { Ref: { F: fsp(), Page: 0 } } : {}) }));
+        res.XObject = { Fm: fm }; contenu += ' /Fm Do';
+      }
+      p1.node.set(N('Resources'), ctx.obj(res));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream(contenu, cDict)));
+      if (annots) p1.node.set(N('Annots'), ctx.obj(annots));
+      const src = await V.source(d), o = {}, avant = await V.rendu(src.brut);
+      for (const [m, pages] of [['extraire', [V.p(src, 0)]], ['cav', [V.p(src, 0), V.p(src, 1, [V.zone])]], ['enregistrer', [V.p(src, 0), V.p(src, 1)]]]) {
+        const e = await V.exp(pages);
+        if (e.erreur) { o[m] = 'REFUS ' + e.erreur; continue; }
+        const apres = await V.rendu(e.o); let diff = 0; for (let i = 0; i < avant.length; i++) if (avant[i] !== apres[i]) diff++;
+        o[m] = diff ? 'RENDU ' + diff : 'ok';
+      }
+      out[variante] = o;
+    }
+    return out;
+  });
+  for (const [n, x] of Object.entries(r)) expect([n, x]).toEqual([n, { extraire: 'ok', cav: 'ok', enregistrer: 'ok' }]);
+});
+
+test('AP : une apparence qui n\'est pas un flux Form (flux sans /BBox, dictionnaire privé, état mal typé) est retirée', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const variante of ['fluxSansBBox', 'dictPrive', 'etatFlux', 'temoinForm']) {
+      const { d, ctx, N, S, p1 } = await V.base();
+      const prive = ctx.register(ctx.flateStream('S_AP_PRIVE'));
+      const form = ctx.register(ctx.flateStream('1 0 0 rg 0 0 5 5 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 10, 10] }));
+      const N_ = { fluxSansBBox: prive, dictPrive: ctx.register(ctx.obj({ Texte: S('S_AP_PRIVE') })), etatFlux: { On: form, Off: prive }, temoinForm: { On: form, Off: form } }[variante];
+      p1.node.set(N('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Square', Rect: [50, 50, 60, 60], AP: { N: N_ }, AS: 'On' }))]));
+      const m = await V.deuxModes(await V.source(d), ['S_AP_PRIVE']);
+      out[variante] = V.sans({ cav: m.cav.erreur || m.cav.restes, ext: m.ext.erreur || m.ext.restes });
+    }
+    return out;
+  });
+  for (const [n, x] of Object.entries(r)) for (const m of ['cav', 'ext']) expect([n, m, x[m]]).toEqual([n, m, []]);
 });

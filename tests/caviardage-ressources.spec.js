@@ -260,19 +260,17 @@ test('apparence d\'annotation illisible : le refus le dit (et non « le contenu 
   expect(r.ext.avis.join(' ')).toContain('l\'apparence d\'une annotation ne peut pas être lue');
 });
 
-test('formulaire de la page retirée accroché à /PieceInfo (retiré de la copie) ou /OC (clé qui ne dessine rien) : jamais dans le fichier, caviardage refusé pour /OC', async ({ page }) => {
+test('formulaire de la page retirée accroché à /PieceInfo ou à un calque (/OC) de la page gardée : la clé est retirée, ni refus ni fuite, en caviardage comme en extraction', async ({ page }) => {
   for (const n of ['pieceInfo', 'ocPerso']) {
     const r = await exporter(page, n);
     expect(r.orig).toBe(true);
-    // /PieceInfo d'un objet retenu est retiré avant la copie : rien à refuser ; /OC reste, le flux qu'il tire fait refuser
-    expect([n, r.cav.erreur]).toEqual([n, n === 'pieceInfo' ? undefined : expect.stringContaining('Caviardage impossible à garantir')]);
-    expect([n, r.ext.fuite === true]).toEqual([n, false]);   // extraction : refusée (sans fuite) ou propre
+    expect([n, r.cav.erreur, r.cav.fuite, r.ext.erreur, r.ext.fuite]).toEqual([n, undefined, false, undefined, false]);
   }
 });
 
-test('garde-fou étendu : un formulaire (XObject) qu\'aucune page n\'atteint fait refuser le caviardage', async ({ page }) => {
+test('formulaire (XObject) sur une clé inconnue de la page gardée : la clé est retirée, la page reste affichée', async ({ page }) => {
   const r = await exporter(page, 'cleForme');
-  expect(r.cav.erreur).toContain('Caviardage impossible à garantir : le fichier contiendrait 1 formulaire');
+  expect([r.cav.erreur, r.cav.fuite, r.cav.texte]).toEqual([undefined, false, 'VISIBLE']);
 });
 
 test('image en ligne terminée sans blanc avant EI (« 7F> EI », « 7F>EI », « z~>EI ») : les ressources qui suivent sont gardées, la page s\'affiche comme l\'original', async ({ page }) => {
@@ -298,10 +296,10 @@ test('image en ligne terminée sans blanc avant EI (« 7F> EI », « 7F>EI », �
   }
 });
 
-test('garde-fou sur le fichier produit : une image sur une clé inconnue de la page gardée fait refuser le caviardage', async ({ page }) => {
+test('image sur une clé inconnue de la page gardée : la clé est retirée, le secret ne voyage pas', async ({ page }) => {
   const r = await exporter(page, 'cle');
   expect(r.orig).toBe(true);
-  expect(r.cav.erreur).toContain('Caviardage impossible à garantir : le fichier contiendrait 1 image');
+  expect([r.cav.erreur, r.cav.fuite, r.cav.texte, r.ext.erreur, r.ext.fuite]).toEqual([undefined, false, 'VISIBLE', undefined, false]);
 });
 
 test("lecteur de contenu : noms rangés par catégorie selon l'opérateur ; commentaires, chaînes, images en ligne et noms échappés", async ({ page }) => {
