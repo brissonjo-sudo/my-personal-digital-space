@@ -37,14 +37,15 @@ async function ouvrirApp(page) {
     && document.getElementById('zone-depot'));
 }
 
-// Le profil sRGB que le navigateur met dans ses JPEG porte une date (octets 24-35) : le nettoyage l'efface.
-// Applique la même retouche à un fichier « attendu », pour les tests qui comparent octet pour octet.
-function sansDateIcc(octets) {
+// Les JPEG du navigateur portent un profil sRGB (date, textes) que le nettoyage efface en partie : pour comparer octet pour octet,
+// le contenu des profils ICC de plus de 131 octets est mis à zéro des deux côtés (les profils courts des fixtures restent comparés).
+function sansIcc(octets) {
   const b = Buffer.from(octets), marque = Buffer.from('ICC_PROFILE\0', 'latin1');
   for (let i = b.indexOf(marque); i >= 0; i = b.indexOf(marque, i + 1)) {
-    if (b.readUInt16BE(i - 2) - 16 >= 132) b.fill(0, i + 14 + 24, i + 14 + 36);   // segment : longueur, nom (12), numéro, total, profil
+    const n = b.readUInt16BE(i - 2) - 16;   // segment : longueur, nom (12), numéro, total, profil
+    if (n >= 132) b.fill(0, i + 14, i + 14 + n);
   }
   return [...b];
 }
 
-module.exports = { test, expect, ouvrirApp, sansDateIcc };
+module.exports = { test, expect, ouvrirApp, sansIcc };

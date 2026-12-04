@@ -360,7 +360,7 @@ test('signature enregistrée : chiffrée sur l\'appareil, retrouvée après rech
 test('signature enregistrée : phrase trop courte ou mal confirmée refusée, rien d\'enregistré ni de posé', async ({ page }) => {
   await ouvrir(page);
   await signerEtGarder(page, 'court');
-  await expect(dialogue(page).getByRole('alert')).toHaveText('Phrase secrète trop faible : 16 caractères au moins, ou 4 mots d\'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.');
+  await expect(dialogue(page).getByRole('alert')).toHaveText('Phrase secrète trop faible : 16 caractères au moins, ou 4 mots distincts d\'au moins 3 lettres ; ni répétitive, ni un mot de passe courant.');
   await page.locator('#pdf-sig-phrase').fill(PHRASE);
   await page.locator('#pdf-sig-phrase2').fill(PHRASE + 'x');
   await bouton(page, 'Valider').click();
@@ -669,16 +669,19 @@ const essaiEnregistrer = (page, phrases) => page.evaluate(async ([sig, phrases])
   for (const p of phrases) { try { await MPDS.pdfCoffre.enregistrer(sig, p); r[p] = 'accepté'; } catch (e) { r[p] = e.message; } }
   return r;
 }, [SIG_TEST, phrases]);
-const REFUS_FAIBLE = 'Phrase secrète trop faible : 16 caractères au moins, ou 4 mots d\'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.';
+const REFUS_FAIBLE = 'Phrase secrète trop faible : 16 caractères au moins, ou 4 mots distincts d\'au moins 3 lettres ; ni répétitive, ni un mot de passe courant.';
 
 test('coffre : phrases faibles refusées (courte, caractère répété, mot de passe courant), phrases solides acceptées', async ({ page }) => {
   await ouvrirApp(page);
   const refusees = ['azertyuiop', 'aaaaaaaaaa', 'abcdefghijklmno', 'aaaaaaaaaaaaaaaaaaaa', '                    ',
-    'azertyuiopqsdfgh', 'AZERTYUIOPQSDFGH', '1234567890123456', 'un de la le va', 'ab cd ef gh ij'];
+    'azertyuiopqsdfgh', 'AZERTYUIOPQSDFGH', '1234567890123456', 'un de la le va', 'ab cd ef gh ij',
+    // phrases qui passaient : liste de mots courants + chiffres ou ponctuation, périodiques, presque un seul caractère, mots répétés
+    'azertyuiop123456', 'motdepasse1234!!', 'password12345678', 'Mot de passe 1234 !!', 'abcdabcdabcdabcd', '1212121212121212',
+    '0000000000000001', 'aaaaaaaaaaaaaaaB', 'aaa aaa aaa aaa', 'chat chat chat chat', 'abcdefabcdefabcdef', 'bonjour bonjour bonjour'];
   const r = await essaiEnregistrer(page, refusees);
   for (const p of refusees) expect(r[p], JSON.stringify(p)).toBe(REFUS_FAIBLE);
   expect(await coffreBrut(page)).toBeNull();                 // rien d'enregistré
-  const ok = ['cheval correct agrafe', 'ail mer feu eau', 'Zéphyr 7 balcon rouge'];   // 16+ caractères, ou 4 mots de 3 lettres
+  const ok = ['cheval correct agrafe', 'ail mer feu eau', 'Zéphyr 7 balcon rouge', 'le chat dort sur le canapé bleu'];   // 16+ caractères, ou 4 mots de 3 lettres
   const r2 = await essaiEnregistrer(page, ok);
   for (const p of ok) expect(r2[p], p).toBe('accepté');
 });
@@ -702,7 +705,7 @@ test('coffre : la fenêtre dit la règle et refuse une phrase faible avec le mê
   await ouvrir(page);
   await ouvrirModale(page);
   await page.locator('#pdf-sig-garder').check();
-  await expect(dialogue(page).locator('label', { hasText: '16 caractères au moins, ou 4 mots' })).toHaveCount(1);
+  await expect(dialogue(page).locator('label', { hasText: '16 caractères au moins, ou 4 mots distincts' })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await signerEtGarder(page, 'azertyuiop');
   await expect(dialogue(page).getByRole('alert')).toHaveText(REFUS_FAIBLE);

@@ -3,7 +3,7 @@
 'use strict';
 
 const fs = require('fs');
-const { test, expect, ouvrirApp, sansDateIcc } = require('./aide');
+const { test, expect, ouvrirApp, sansIcc } = require('./aide');
 
 // « Exif » n'y figure pas : une photo tournée garde un EXIF minimal (l'orientation seule), vérifié octet pour octet
 const SECRETS_JPEG = ['Ville-Secrete', 'mpf-secret', 'c2pa-secret', 'iptc-secret', 'commentaire-secret', 'video-secrete'];
@@ -36,15 +36,15 @@ test('JPEG : liste blanche, rien d\'autre ne reste, données d\'image intactes, 
   await ouvrirApp(page);
   const r = await page.evaluate(async () => {
     const f = await Fab.jpegAvecMeta('p.jpg');
-    const n = MPDS.imgMeta.nettoyer(new Uint8Array(await f.arrayBuffer()));
+    const n = await MPDS.imgMeta.nettoyer(new Uint8Array(await f.arrayBuffer()));
     return { sortie: [...n.octets], attendu: [...f.attendu], retires: n.retires, orientation: n.orientation, gps: n.gps };
   });
   const sortie = Buffer.from(r.sortie);
   for (const s of SECRETS_JPEG) expect(contient(sortie, s), s).toBe(false);
   expect(contient(sortie, 'icc-garde')).toBe(true);
-  expect(r.sortie).toEqual(sansDateIcc(r.attendu));   // octet pour octet : segments retirés, EXIF réduit à l'orientation, profil sRGB du navigateur sans sa date
+  expect(sansIcc(r.sortie)).toEqual(sansIcc(r.attendu));   // octet pour octet : segments retirés, EXIF réduit à l'orientation (profils ICC de plus de 132 octets comparés à part)
   expect(r.retires).toEqual(['EXIF', 'XMP', 'MPF (images multiples)', 'JUMBF / C2PA (provenance)', 'IPTC', 'commentaire',
-    'données cachées après la fin de l\'image (vidéo, profondeur, autres images)', 'profil couleur (appareil, date)']);
+    'données cachées après la fin de l\'image (vidéo, profondeur, autres images)']);   // le profil sRGB du navigateur perd sa date sans signalement
   expect([r.orientation, r.gps]).toEqual([6, true]);
 });
 
@@ -52,7 +52,7 @@ test('PNG : blocs critiques et de couleur gardés, texte, EXIF, date, bloc priv�
   await ouvrirApp(page);
   const r = await page.evaluate(async () => {
     const f = await Fab.pngAvecMeta('p.png');
-    const n = MPDS.imgMeta.nettoyer(new Uint8Array(await f.arrayBuffer()));
+    const n = await MPDS.imgMeta.nettoyer(new Uint8Array(await f.arrayBuffer()));
     return { sortie: [...n.octets], attendu: [...f.attendu], retires: n.retires };
   });
   for (const s of SECRETS_PNG) expect(contient(Buffer.from(r.sortie), s), s).toBe(false);
@@ -64,7 +64,7 @@ test('PNG : blocs critiques et de couleur gardés, texte, EXIF, date, bloc priv�
 test('structure inattendue : refus, jamais de fichier tronqué ; formats reconnus aux premiers octets', async ({ page }) => {
   await ouvrirApp(page);
   const r = await page.evaluate(async () => {
-    const essai = o => { try { MPDS.imgMeta.nettoyer(o); return 'accepté'; } catch (e) { return e.name + ' : ' + e.message; } };
+    const essai = async o => { try { await MPDS.imgMeta.nettoyer(o); return 'accepté'; } catch (e) { return e.name + ' : ' + e.message; } };
     const jpeg = new Uint8Array(await (await Fab.jpegAvecMeta('p.jpg')).arrayBuffer());
     const png = new Uint8Array(await (await Fab.pngAvecMeta('p.png')).arrayBuffer());
     const sos = jpeg.findIndex((x, i) => x === 0xFF && jpeg[i + 1] === 0xDA);
@@ -73,13 +73,13 @@ test('structure inattendue : refus, jamais de fichier tronqué ; formats reconnu
     const ftyp = marques => new Uint8Array([0, 0, 0, 8 + 4 * marques.length, ...'ftyp'.split('').map(c => c.charCodeAt(0)),
       ...marques.flatMap(m => m.split('').map(c => c.charCodeAt(0)))]);
     return {
-      tronque: essai(jpeg.subarray(0, sos + 30)),
-      marqueur: essai(inconnu),
-      critique: essai(critique),
-      sansIend: essai(png.subarray(0, png.length - 30)),
+      tronque: await essai(jpeg.subarray(0, sos + 30)),
+      marqueur: await essai(inconnu),
+      critique: await essai(critique),
+      sansIend: await essai(png.subarray(0, png.length - 30)),
       formats: [ftyp(['heic', '\0\0\0\0', 'mif1']), ftyp(['mif1', '\0\0\0\0', 'avif']), ftyp(['isom', '\0\0\0\0', 'mp41']),
         new TextEncoder().encode('GIF89a'), new TextEncoder().encode('bonjour')].map(MPDS.imgMeta.format),
-      webp: MPDS.imgMeta.nettoyer(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 ')),
+      webp: await MPDS.imgMeta.nettoyer(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 ')),
     };
   });
   expect(r.tronque).toBe('Image : Structure JPEG inattendue : image non modifiée.');
@@ -424,20 +424,27 @@ test('vignette : lecture des octets refusée (fichier devenu illisible) : aucune
   expect(erreurs).toEqual([]);
 });
 
-// ---- Profil ICC : ne garder que les données de couleur (appareil, date, créateur, identifiant effacés) ----
+// ---- Profil ICC : ne garder que les données de couleur (tout le reste du profil effacé) ----
 const zlib = require('zlib');
-const MARQUES_ICC = ['Apple Inc.', 'iPhone 15 Pro de Jo', 'APPLiP15', 'id-secret-123456', 'Profil iPhone de Jo'];
+const MARQUES_ICC = ['Apple Inc.', 'iPhone 15 Pro de Jo', 'APPLiP15', 'id-secret-123456', 'Profil iPhone de Jo', 'desc-secret', 'cprt-secret',
+  'prive-icc-secret', 'fin-icc-secret', 'JPEG-ICC-DMDD-SECRET'];
 const DATE_ICC = Buffer.from([0x07, 0xEA, 0, 11, 0, 30]);   // 2026-11-30
 const MESSAGE_ICC = 'profil couleur (appareil, date)';
+const COLORI_TEST = ['wtpt', 'rXYZ', 'gXYZ', 'bXYZ', 'rTRC', 'gTRC', 'bTRC'];
 // Profil matrice / courbes valide (gamma 1,0) dont le rouge et le vert sont permutés : le navigateur l'applique (le rouge devient vert),
-// ce qui rend la comparaison avant / après significative. avecMarques : fabricant, modèle, date, créateur, identifiant, dmnd, dmdd.
-function profilICC(avecMarques = true) {
+// ce qui rend la comparaison avant / après significative. mode :
+//  'marques' : fabricant, modèle, date, créateur, identifiant, dmnd, dmdd, desc et cprt personnalisés, balise privée, texte en fin de profil ;
+//  'usuel'   : date et textes usuels (desc « sRGB », cprt « Google Inc. 2016 »), rien qui identifie ; 'vierge' : aucun champ non nul.
+function profilICC(mode = 'marques') {
   const xyz = (x, y, z) => { const b = Buffer.alloc(20); b.write('XYZ ', 0); [x, y, z].forEach((v, i) => b.writeInt32BE(Math.round(v * 65536), 8 + 4 * i)); return b; };
   const courbe = () => { const b = Buffer.alloc(14); b.write('curv', 0); b.writeUInt32BE(1, 8); b.writeUInt16BE(0x0100, 12); return b; };   // gamma 1,0
-  const texte = s => { const b = Buffer.alloc(12 + s.length + 1); b.write('desc', 0); b.writeUInt32BE(s.length + 1, 8); b.write(s, 12); return b; };
+  const desc = s => { const b = Buffer.alloc(12 + s.length + 1); b.write('desc', 0); b.writeUInt32BE(s.length + 1, 8); b.write(s, 12); return b; };
+  const texte = s => { const b = Buffer.alloc(8 + s.length + 1); b.write('text', 0); b.write(s, 8); return b; };
   const balises = [['wtpt', xyz(0.9642, 1, 0.8249)], ['rXYZ', xyz(0.3851, 0.7169, 0.0971)], ['gXYZ', xyz(0.4360, 0.2225, 0.0139)],
     ['bXYZ', xyz(0.1431, 0.0606, 0.7141)], ['rTRC', courbe()], ['gTRC', courbe()], ['bTRC', courbe()]];
-  if (avecMarques) balises.push(['dmnd', texte('Apple Inc.')], ['dmdd', texte('iPhone 15 Pro de Jo')]);
+  if (mode === 'marques') balises.push(['dmnd', desc('Apple Inc.')], ['dmdd', desc('iPhone 15 Pro de Jo')], ['desc', desc('desc-secret')],
+    ['cprt', texte('cprt-secret')], ['prVt', texte('prive-icc-secret')]);
+  if (mode === 'usuel') balises.push(['desc', desc('sRGB')], ['cprt', texte('Google Inc. 2016')]);
   const table = Buffer.alloc(4 + 12 * balises.length); table.writeUInt32BE(balises.length, 0);
   let off = 128 + table.length;
   const corps = balises.map(([sig, d], i) => {
@@ -446,14 +453,28 @@ function profilICC(avecMarques = true) {
   });
   const ent = Buffer.alloc(128); ent.writeUInt32BE(0x04200000, 8); ent.write('mntrRGB XYZ ', 12); ent.write('acsp', 36);
   [0.9642, 1, 0.8249].forEach((v, i) => ent.writeInt32BE(Math.round(v * 65536), 68 + 4 * i));
-  if (avecMarques) {
+  if (mode === 'marques') {
     ent.write('appl', 4); [2026, 11, 30, 9, 41, 0].forEach((v, i) => ent.writeUInt16BE(v, 24 + 2 * i));
     ent.write('APPL', 40); ent.write('APPLiP15', 48); ent.write('APPL', 80); ent.write('id-secret-123456', 84);
   }
-  const icc = Buffer.concat([ent, table, ...corps]); icc.writeUInt32BE(icc.length, 0);
+  if (mode === 'usuel') ent.writeUInt16BE(2016, 24);
+  const icc = Buffer.concat([ent, table, ...corps, ...(mode === 'marques' ? [Buffer.from('fin-icc-secret')] : [])]); icc.writeUInt32BE(icc.length, 0);
   return icc;
 }
 const sansMarques = o => MARQUES_ICC.every(m => !contient(Buffer.from(o), m)) && !Buffer.from(o).includes(DATE_ICC);
+// Ce qui doit rester d'un profil nettoyé : les données colorimétriques identiques, le même poids, la même table
+function verifierProfil(nettoye, original) {
+  expect(nettoye.length).toBe(original.length);
+  expect(nettoye.subarray(0, 24)).toEqual(original.subarray(0, 24));
+  const n = original.readUInt32BE(128);
+  expect(nettoye.subarray(128, 132 + 12 * n)).toEqual(original.subarray(128, 132 + 12 * n));
+  let vues = 0;
+  for (let k = 0; k < n; k++) {
+    const e = 132 + 12 * k, sig = original.toString('latin1', e, e + 4), o = original.readUInt32BE(e + 4), s = original.readUInt32BE(e + 8);
+    if (COLORI_TEST.includes(sig)) { expect(nettoye.subarray(o, o + s), sig).toEqual(original.subarray(o, o + s)); vues++; }
+  }
+  expect(vues).toBe(COLORI_TEST.length);
+}
 // Dans la page : décode les octets (profil appliqué par le navigateur) et renvoie la taille et la couleur du pixel (0, 0)
 const decoder = (page, octets, type) => page.evaluate(async ({ o, type }) => {
   const b = await createImageBitmap(new Blob([new Uint8Array(o)], { type }));
@@ -462,6 +483,9 @@ const decoder = (page, octets, type) => page.evaluate(async ({ o, type }) => {
   return { w: b.width, h: b.height, px: [...x.getImageData(0, 0, 1, 1).data] };
 }, { o: [...octets], type });
 const proche = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
+const nettoyerOctets = (page, octets, format) => page.evaluate(async ({ o, format }) => {
+  const r = await MPDS.imgMeta.nettoyer(new Uint8Array(o), format); return { octets: [...r.octets], retires: r.retires };
+}, { o: [...octets], format });
 
 // JPEG : un canvas rouge, encodé par le navigateur, auquel on ajoute le profil en `morceaux` segments APP2 (coupés à `coupe`)
 const jpegAvecIcc = (page, icc, morceaux, coupe) => page.evaluate(async ({ icc, morceaux, coupe }) => {
@@ -479,27 +503,35 @@ const jpegAvecIcc = (page, icc, morceaux, coupe) => page.evaluate(async ({ icc, 
 }, { icc: [...icc], morceaux, coupe });
 
 for (const [titre, morceaux, coupe] of [['un segment', 1], ['deux segments (en-tête, puis balises)', 2, 150]]) {
-  test(`JPEG : profil ICC en ${titre}, appareil / date / créateur / identifiant effacés, image et couleurs intactes`, async ({ page }) => {
+  test(`JPEG : profil ICC en ${titre}, tout sauf les données de couleur effacé, image et couleurs intactes`, async ({ page }) => {
     await ouvrirApp(page);
     const icc = profilICC(), { avec, sans } = await jpegAvecIcc(page, icc, morceaux, coupe);
     expect(sansMarques(avec)).toBe(false);                   // le témoin : les marqueurs sont bien dans l'entrée
-    const n = await page.evaluate(o => { const r = MPDS.imgMeta.nettoyer(new Uint8Array(o)); return { octets: [...r.octets], retires: r.retires }; }, avec);
+    const n = await nettoyerOctets(page, avec);
     expect(sansMarques(n.octets)).toBe(true);
     expect(n.retires).toContain(MESSAGE_ICC);
+    const i = n.octets.findIndex((v, k) => v === 0xFF && n.octets[k + 1] === 0xE2), nb = n.octets.length;
+    verifierProfil(Buffer.from(n.octets.slice(i + 18, i + 18 + (morceaux === 1 ? icc.length : coupe)).concat(
+      morceaux === 1 ? [] : n.octets.slice(i + 18 + coupe + 18, i + 18 + coupe + 18 + icc.length - coupe))), icc);
     const [a, b, s] = [await decoder(page, avec, 'image/jpeg'), await decoder(page, n.octets, 'image/jpeg'), await decoder(page, sans, 'image/jpeg')];
     expect([b.w, b.h]).toEqual([a.w, a.h]);
     expect(proche(a.px, s.px), 'le profil de test doit changer la couleur').toBe(false);
     expect(proche(b.px, a.px), 'couleur après nettoyage = couleur avec le profil d\'origine').toBe(true);
-    expect(n.octets.length).toBe(avec.length);               // profil effacé en place : mêmes tailles, rien de recollé
+    expect(nb).toBe(avec.length);                            // profil effacé en place : mêmes tailles, rien de recollé
   });
 }
 
-test('JPEG : profil ICC sans marques (sRGB sans dmnd ni dmdd) ou déjà vierge : rien à signaler, octets identiques', async ({ page }) => {
+test('JPEG : profil ICC vierge ou aux champs usuels (date, « sRGB », « Google Inc. 2016 ») : rien à signaler, couleurs intactes', async ({ page }) => {
   await ouvrirApp(page);
-  const { avec } = await jpegAvecIcc(page, profilICC(false), 1);
-  const n = await page.evaluate(o => { const r = MPDS.imgMeta.nettoyer(new Uint8Array(o)); return { octets: [...r.octets], retires: r.retires }; }, avec);
-  expect(n.octets).toEqual(avec);
+  const { avec: vierge } = await jpegAvecIcc(page, profilICC('vierge'), 1);
+  const n = await nettoyerOctets(page, vierge);
+  expect(n.octets).toEqual(vierge);
   expect(n.retires).not.toContain(MESSAGE_ICC);
+  const { avec } = await jpegAvecIcc(page, profilICC('usuel'), 1);
+  const u = await nettoyerOctets(page, avec);
+  expect(u.octets).not.toEqual(avec);                        // la date et les textes sont bien effacés...
+  expect(u.retires).toEqual([]);                             // ...sans rien signaler
+  expect(proche((await decoder(page, u.octets, 'image/jpeg')).px, (await decoder(page, avec, 'image/jpeg')).px)).toBe(true);
 });
 
 test('JPEG : profil ICC en plusieurs segments mal numérotés : profil retiré, jamais gardé tel quel', async ({ page }) => {
@@ -507,7 +539,7 @@ test('JPEG : profil ICC en plusieurs segments mal numérotés : profil retiré, 
   const { avec } = await jpegAvecIcc(page, profilICC(), 2, 150);
   const i = avec.findIndex((v, k) => v === 0xFF && avec[k + 1] === 0xE2);
   avec[i + 4 + 12] = 2;                                      // le premier segment se dit « numéro 2 sur 2 » : séquence incohérente
-  const n = await page.evaluate(o => { const r = MPDS.imgMeta.nettoyer(new Uint8Array(o)); return { octets: [...r.octets], retires: r.retires }; }, avec);
+  const n = await nettoyerOctets(page, avec);
   expect(sansMarques(n.octets)).toBe(true);
   expect(contient(Buffer.from(n.octets), 'ICC_PROFILE')).toBe(false);
   expect(n.retires).toContain(MESSAGE_ICC);
@@ -516,60 +548,76 @@ test('JPEG : profil ICC en plusieurs segments mal numérotés : profil retiré, 
 // PNG : 2 × 1 pixels (rouge, rouge), IDAT et iCCP faits avec zlib côté Node
 const crc = b => { const c = Buffer.alloc(4); c.writeUInt32BE(zlib.crc32(b)); return c; };
 const blocPng = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t, 'latin1'), d]); return Buffer.concat([l, td, crc(td)]); };
-function pngIcc(iccBloc) {   // iccBloc : contenu du bloc iCCP, ou null
+const contenuIccp = (profil, nom = 'Profil iPhone de Jo') => Buffer.concat([Buffer.from(nom + '\0\0', 'latin1'), zlib.deflateSync(profil)]);
+function pngIcc(...iccBlocs) {   // iccBlocs : contenus de blocs iCCP
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(2, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 2;
-  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), blocPng('IHDR', ihdr), ...(iccBloc ? [blocPng('iCCP', iccBloc)] : []),
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), blocPng('IHDR', ihdr), ...iccBlocs.map(b => blocPng('iCCP', b)),
     blocPng('IDAT', zlib.deflateSync(Buffer.from([0, 255, 0, 0, 255, 0, 0]))), blocPng('IEND', Buffer.alloc(0))]);
 }
-const iccpDe = (png) => {   // → { mot, profil } du bloc iCCP, avec contrôle du CRC
+const iccpDe = (png) => {   // → { mot, profil } du premier bloc iCCP, avec contrôle du CRC
   const i = png.indexOf('iCCP'), n = png.readUInt32BE(i - 4), corps = png.subarray(i + 4, i + 4 + n), z = corps.indexOf(0);
   expect(png.readUInt32BE(i + 4 + n), 'CRC du bloc iCCP').toBe(zlib.crc32(png.subarray(i, i + 4 + n)));
   expect(corps[z + 1], 'méthode de compression').toBe(0);
   return { mot: corps.subarray(0, z).toString('latin1'), profil: zlib.inflateSync(corps.subarray(z + 2)) };
 };
-const nettoyerPng = (page, png) => page.evaluate(o => { const r = MPDS.imgMeta.nettoyer(new Uint8Array(o), 'png'); return { octets: [...r.octets], retires: r.retires }; }, [...png]);
+const compte = (png, mot) => { let n = 0; for (let i = png.indexOf(mot); i >= 0; i = png.indexOf(mot, i + 1)) n++; return n; };
+const nettoyerPng = (page, png) => nettoyerOctets(page, png, 'png');
 
-test('PNG : profil iCCP renommé et recompressé, appareil / date / créateur / identifiant effacés, image et couleurs intactes', async ({ page }) => {
+test('PNG : profil iCCP renommé et recompressé, tout sauf les données de couleur effacé, image et couleurs intactes', async ({ page }) => {
   await ouvrirApp(page);
-  const icc = profilICC();
-  // Texte répétitif et varié : le profil compressé par zlib utilise des blocs Huffman dynamiques (le nettoyage doit les relire)
-  const gros = Buffer.concat([icc, Buffer.from(Array.from({ length: 400 }, (_, i) => 'balise-' + (i * 7919) % 613).join(' '))]);
-  gros.writeUInt32BE(gros.length, 0);
-  for (const profil of [icc, gros]) {
-    const png = pngIcc(Buffer.concat([Buffer.from('Profil iPhone de Jo\0\0'), zlib.deflateSync(profil)]));
-    expect(sansMarques(profil), 'témoin : marqueurs présents dans l\'entrée').toBe(false);
-    const n = await nettoyerPng(page, png), sortie = Buffer.from(n.octets), { mot, profil: p } = iccpDe(sortie);
+  const icc = profilICC(), png = pngIcc(contenuIccp(icc));
+  expect(sansMarques(icc), 'témoin : marqueurs présents dans l\'entrée').toBe(false);
+  const n = await nettoyerPng(page, png), sortie = Buffer.from(n.octets), { mot, profil: p } = iccpDe(sortie);
+  expect(sansMarques(sortie)).toBe(true);
+  expect(sansMarques(p)).toBe(true);
+  expect(mot).toBe('ICC');
+  verifierProfil(p, icc);
+  expect(n.retires).toContain(MESSAGE_ICC);
+  const [a, b, s] = [await decoder(page, png, 'image/png'), await decoder(page, n.octets, 'image/png'), await decoder(page, pngIcc(), 'image/png')];
+  expect([b.w, b.h]).toEqual([2, 1]);
+  expect(proche(a.px, s.px), 'le profil de test doit changer la couleur').toBe(false);
+  expect(proche(b.px, a.px), 'couleur après nettoyage = couleur avec le profil d\'origine').toBe(true);
+});
+
+test('PNG : profil usuel (nom « sRGB », date, textes usuels) : nettoyé sans rien signaler', async ({ page }) => {
+  await ouvrirApp(page);
+  const n = await nettoyerPng(page, pngIcc(contenuIccp(profilICC('usuel'), 'sRGB')));
+  expect(n.retires).toEqual([]);
+  expect(iccpDe(Buffer.from(n.octets)).mot).toBe('ICC');
+});
+
+test('PNG : profil iCCP illisible (zlib invalide, somme fausse, tronqué) : retiré, jamais réparé ni gardé', async ({ page }) => {
+  await ouvrirApp(page);
+  const bon = zlib.deflateSync(profilICC());
+  const adlerFaux = Buffer.from(bon); adlerFaux[adlerFaux.length - 1] ^= 0xFF;
+  for (const corps of [Buffer.from('pas du zlib, iPhone 15 Pro de Jo'), adlerFaux, bon.subarray(0, bon.length - 20)]) {
+    const png = pngIcc(Buffer.concat([Buffer.from('Profil iPhone de Jo\0\0'), corps]));
+    const n = await nettoyerPng(page, png), sortie = Buffer.from(n.octets);
+    expect(sortie.includes('iCCP')).toBe(false);
     expect(sansMarques(sortie)).toBe(true);
-    expect(sansMarques(p)).toBe(true);
-    expect(mot).toBe('ICC');
-    expect(p.length).toBe(profil.length);
-    expect(p.subarray(0, 4)).toEqual(profil.subarray(0, 4));  // taille déclarée inchangée
-    expect(p.subarray(128).length).toBe(profil.subarray(128).length);
     expect(n.retires).toContain(MESSAGE_ICC);
-    // Les données de couleur (balises hors dmnd / dmdd) sont identiques : on compare le profil hors zones effacées
-    const efface = Buffer.from(profil); efface.fill(0, 24, 36); efface.fill(0, 48, 56); efface.fill(0, 80, 100);
-    for (const sig of ['dmnd', 'dmdd']) { const t = efface.indexOf(sig), o = efface.readUInt32BE(t + 4), l = efface.readUInt32BE(t + 8); efface.fill(0, o + 8, o + l); }
-    expect(p).toEqual(efface);
-    const [a, b, s] = [await decoder(page, png, 'image/png'), await decoder(page, n.octets, 'image/png'), await decoder(page, pngIcc(null), 'image/png')];
-    expect([b.w, b.h]).toEqual([2, 1]);
-    expect(proche(a.px, s.px), 'le profil de test doit changer la couleur').toBe(false);
-    expect(proche(b.px, a.px), 'couleur après nettoyage = couleur avec le profil d\'origine').toBe(true);
   }
 });
 
-test('PNG : profil iCCP illisible (zlib invalide) : retiré, jamais gardé tel quel', async ({ page }) => {
+test('PNG : plusieurs iCCP « bombes » : sortie bornée, vite, un seul iCCP traité (les suivants retirés)', async ({ page }) => {
   await ouvrirApp(page);
-  const png = pngIcc(Buffer.concat([Buffer.from('Profil iPhone de Jo\0\0'), Buffer.from('pas du zlib, iPhone 15 Pro de Jo')]));
-  const n = await nettoyerPng(page, png), sortie = Buffer.from(n.octets);
-  expect(sortie.includes('iCCP')).toBe(false);
-  expect(sansMarques(sortie)).toBe(true);
+  const bombe = contenuIccp(Buffer.alloc(64 << 20)), png = pngIcc(bombe, bombe, bombe, bombe, bombe, bombe);   // 64 Mo gonflés chacun, quelques dizaines de ko compressés
+  const { duree, ...n } = await page.evaluate(async o => {   // durée mesurée dans la page : le transfert du fichier n'en fait pas partie
+    const t0 = performance.now(), r = await MPDS.imgMeta.nettoyer(new Uint8Array(o), 'png');
+    return { duree: performance.now() - t0, octets: [...r.octets], retires: r.retires };
+  }, [...png]);
+  expect(duree).toBeLessThan(1000);
+  expect(n.octets.length).toBeLessThan(png.length);
+  expect(compte(Buffer.from(n.octets), 'iCCP')).toBe(0);
   expect(n.retires).toContain(MESSAGE_ICC);
+  // Deux profils valides : le premier est gardé (nettoyé), le second retiré
+  const deux = await nettoyerPng(page, pngIcc(contenuIccp(profilICC('usuel'), 'sRGB'), contenuIccp(profilICC('usuel'), 'sRGB')));
+  expect(compte(Buffer.from(deux.octets), 'iCCP')).toBe(1);
 });
 
 test('PNG : une image qui n\'avait que son profil ICC n\'affiche plus « Aucune métadonnée trouvée »', async ({ page }) => {
   await ouvrirImages(page);
-  await page.locator('#img-fichier').setInputFiles({ name: 'p.png', mimeType: 'image/png',
-    buffer: pngIcc(Buffer.concat([Buffer.from('Profil iPhone de Jo\0\0'), zlib.deflateSync(profilICC())])) });
+  await page.locator('#img-fichier').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: pngIcc(contenuIccp(profilICC())) });
   await traiter(page);
   await expect(page.locator('.img-retires')).toContainText(MESSAGE_ICC);
   await expect(page.locator('.img-retires')).not.toContainText('Aucune métadonnée trouvée');

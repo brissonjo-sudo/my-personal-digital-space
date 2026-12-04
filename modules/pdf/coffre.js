@@ -14,19 +14,22 @@
   const echec = texte => Object.assign(new Error(texte), { name: 'Coffre' });
 
   // Robustesse de la phrase, contrôlée à l'enregistrement seulement (une ancienne phrase reste utilisable à l'ouverture) :
-  // 16 caractères au moins, ou 4 mots d'au moins 3 lettres ; ni un seul caractère répété, ni un mot de passe courant.
-  const REGLE = '16 caractères au moins, ou 4 mots d\'au moins 3 lettres';
+  // 16 caractères au moins, ou 4 mots distincts d'au moins 3 lettres ; et ni périodique (« abab… »), ni faite de moins de 6 caractères
+  // différents, ni un mot de passe courant (liste ci-dessous), même suivi ou précédé de chiffres et de ponctuation.
+  const REGLE = '16 caractères au moins, ou 4 mots distincts d\'au moins 3 lettres';
   const COURANTS = new Set(['azertyuiop', 'azertyuiopqsdfgh', 'azertyuiopqsdfghjklm', 'azertyuiop123', 'azerty', 'azerty123', 'azertyazerty',
     'qwertyuiop', 'qwertyuiopasdfgh', 'qwertyuiopasdfghjkl', 'qwerty', 'qwerty123', 'motdepasse', 'motdepasse1', 'motdepasse123',
     'motdepasse1234', 'motdepasse12345', 'password', 'password1', 'password123', 'passw0rd', 'iloveyou', 'jetaime', 'jetaime123',
     'bonjour', 'bonjour123', 'soleil', 'soleil123', 'signature', 'masignature', 'abcdefghij', 'abcdefghijklmnop', '0123456789',
     '0123456789abcdef', '123456', '1234567', '12345678', '123456789', '1234567890', '1234567890123456', '12345678901234567890']);
   const faible = phrase => {
-    const mots = phrase.split(/\s+/).filter(m => [...m].filter(c => /\p{L}/u.test(c)).length >= 3).length;
-    if ([...phrase].length < 16 && mots < 4) return true;
-    const k = phrase.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    return /^(.)\1*$/su.test(phrase) || COURANTS.has(k) || COURANTS.has(k.replace(/\s+/g, ''));
+    const mots = new Set(phrase.split(/\s+/).filter(m => [...m].filter(c => /\p{L}/u.test(c)).length >= 3).map(m => m.toLowerCase()));
+    if ([...phrase].length < 16 && mots.size < 4) return true;
+    const k = phrase.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, '');
+    const nu = k.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');   // sans chiffres ni ponctuation en tête et en fin : « motdepasse1234!! » → « motdepasse »
+    return /^(.+?)\1+$/su.test(k) || new Set(k).size < 6 || COURANTS.has(k) || COURANTS.has(nu);
   };
+
 
   const disponible = () => {
     try { return !!(crypto.subtle && window.localStorage); } catch { return false; }   // stockage bloqué, ou hors contexte sécurisé
@@ -48,7 +51,7 @@
   }
 
   async function enregistrer(sig, phrase) {
-    if (typeof phrase !== 'string' || faible(phrase)) throw echec('Phrase secrète trop faible : ' + REGLE + ' ; ni un seul caractère répété, ni un mot de passe courant.');
+    if (typeof phrase !== 'string' || faible(phrase)) throw echec('Phrase secrète trop faible : ' + REGLE + ' ; ni répétitive, ni un mot de passe courant.');
     if (!valide(sig)) throw echec('Signature invalide.');
     const sel = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
     const clair = enc.encode(JSON.stringify({ url: sig.url, w: sig.w, h: sig.h }));
