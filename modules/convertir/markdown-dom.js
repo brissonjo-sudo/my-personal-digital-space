@@ -1,7 +1,7 @@
 // Module Convertir — Markdown → document mis en forme : analyse par marked (lexer seul : chargé à la demande,
 // vérifié par son empreinte), rendu en DOM par createElement pour l'aperçu mis en forme et l'impression (PDF).
 // Aucun innerHTML : le HTML présent dans le Markdown est affiché comme du texte, jamais interprété.
-// Liens : http, https et mailto seulement (javascript:, data:… restent du texte), comme neutraliserLiens.
+// Liens : http, https et mailto seulement (javascript:, data:… restent du texte), comme cibleSure (partage.js).
 // Publie MPDS.markdown.{ URL_LIB, jetons(md), texte(jeton), estSaut(jeton), lienSur(href), image(href, images),
 //   dom(md, images), preparerImpression(md, images, titre), imprimer(md, images, titre) }.
 (() => {
