@@ -82,7 +82,7 @@
       const avis = [];
       // Retrait sans perte (JPEG, PNG), relu avant d'être proposé ; null pour les autres formats
       const sansPerte = async () => {
-        const net = MPDS.imgMeta.nettoyer(octets, fmt);
+        const net = await MPDS.imgMeta.nettoyer(octets, fmt);
         if (!net) return null;
         const blob = new Blob([net.octets], { type: net.type });
         await controler(blob, bmp.width, bmp.height);

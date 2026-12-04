@@ -159,7 +159,7 @@
       phrase1 = champ('pdf-sig-phrase', 'new-password'); phrase2 = champ('pdf-sig-phrase2', 'new-password');
       garder = el('input', { type: 'checkbox', id: 'pdf-sig-garder' });
       const champs = el('div', { className: 'pdf-modale-ligne', hidden: true },
-        el('label', { className: 'pdf-sig-champ' }, 'Phrase secrète (' + coffre.PHRASE_MIN + ' caractères au moins)', phrase1),
+        el('label', { className: 'pdf-sig-champ' }, 'Phrase secrète (' + coffre.REGLE + ')', phrase1),
         el('label', { className: 'pdf-sig-champ' }, 'Confirmer la phrase', phrase2));
       garder.addEventListener('change', () => { champs.hidden = !garder.checked; if (garder.checked) phrase1.focus(); });
       blocCoffre = el('div', { className: 'pdf-sig-coffre' }, el('label', { className: 'pdf-sig-case' }, garder,

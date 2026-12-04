@@ -2,7 +2,7 @@
 // animations (APNG, WebP animé) signalées.
 'use strict';
 
-const { test, expect, ouvrirApp } = require('./aide');
+const { test, expect, ouvrirApp, sansIcc } = require('./aide');
 
 test.beforeEach(async ({ page }) => { await ouvrirApp(page); });
 
@@ -24,11 +24,11 @@ test('JPEG : vignette JFIF et octets ajoutés derrière JFIF / Adobe retirés, p
       0xFF, 0xEE, 0, 33, ...adobe, ...txt('auteur: Jean Dupont'),
       ...icc, ...reste]);
     const attendu = new Uint8Array([0xFF, 0xD8, ...app0([...jfif, 0, 0]), 0xFF, 0xEE, 0, 14, ...adobe, ...icc, ...reste]);
-    const n = MPDS.imgMeta.nettoyer(fichier);
+    const n = await MPDS.imgMeta.nettoyer(fichier);
     const ui = await MPDS.imgTraitement.traiter(new File([fichier], 'x.jpg', { type: 'image/jpeg' }), { mode: 'meta' });
     return { sortie: [...n.octets], attendu: [...attendu], retires: n.retires, uiRetires: ui.retires, dims: [ui.w, ui.h] };
   });
-  expect(r.sortie).toEqual(r.attendu);
+  expect(sansIcc(r.sortie)).toEqual(sansIcc(r.attendu));   // le profil sRGB du navigateur est nettoyé
   expect(r.retires).toEqual(['vignette ou données ajoutées (JFIF)', 'données ajoutées (Adobe)']);
   expect(r.uiRetires).toEqual(r.retires);
   expect(r.dims).toEqual([8, 8]);
