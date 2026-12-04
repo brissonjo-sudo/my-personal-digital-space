@@ -168,7 +168,7 @@ Les **images** des documents sont enregistrées à côté du Markdown, dans `ima
 - **Markdown → Word / PDF** : les notes de bas de page restent du texte (`[^1]` et `[^1]: …`) ; une image distante (adresse `https://…`) n'est pas téléchargée, seul son texte alternatif est gardé. Les `.docx` produits (25 essais, dont 20 tirés de vrais documents) s'ouvrent dans Word 16 (build 20326) sans être signalés endommagés ; LibreOffice n'a pas été essayé. Notes de bas de page : appels et textes gardés en texte (`[^1]`). Le PDF passe par la fenêtre d'impression, à valider soi-même.
 - **Images `.emf` / `.wmf`** (fréquentes dans les documents Office anciens) : extraites telles quelles, mais la plupart des lecteurs Markdown ne les affichent pas.
 - **Images animées** : un GIF, un APNG ou un WebP animé réencodé perd son animation : une seule image fixe est conservée (avis affiché ; pour un APNG, le navigateur peut garder une image de couverture distincte de l'animation) ; un AVIF animé n'est pas détecté, il est réencodé sans avis.
-- **Première visite** : une connexion internet est nécessaire pour télécharger les composants de l'outil (environ 3 Mo, une seule fois), plus environ 5 Mo au premier usage de l'OCR. Tout reste ensuite disponible hors ligne.
+- **Première visite** : une connexion internet est nécessaire pour télécharger les composants de l'outil (environ 3 Mo, une seule fois), plus environ 5 Mo au premier usage de l'OCR. Tout reste ensuite disponible hors ligne. Après une mise à jour de l'outil, le moteur OCR est recopié dans le nouveau cache (après vérification de son empreinte) ; les données de langue, qui n'ont pas encore d'empreinte (prévu), sont relues par Tesseract depuis son propre cache. Quand `sw.js` change sans changement de version du cache, l'installation retélécharge le précache sans toucher au cache actif tant qu'elle n'a pas réussi, puis supprime les entrées d'empreinte inconnue ou non conforme (dont les données de langue).
 
 ---
 
@@ -212,7 +212,9 @@ Ouvert directement (double-clic sur `index.html` dans le dossier complet, sans s
 ### Sécurité
 
 - ✅ Conversion 100 % côté client (zéro requête réseau pour les fichiers)
-- ✅ CSP : la page ne peut se connecter qu'à elle-même et aux trois CDN ci-dessus, en lecture seule (vérifié par des tests qui tentent des fuites)
+- ✅ CSP : les connexions réseau (fetch, XHR, WebSocket) de la page sont limitées à elle-même et aux trois CDN ci-dessus (vérifié par des tests qui tentent des fuites) ; ni scripts ni gestionnaires en ligne (`script-src` sans `'unsafe-inline'`), et cdnjs et SheetJS n'y sont autorisés que pour les fichiers réellement chargés
+- ⚠️ Limites de la CSP : placée dans une balise `<meta>`, elle ne couvre **pas la navigation** (un script qui s'exécuterait dans la page pourrait encore envoyer des données en changeant son adresse) ni `frame-ancestors` (affichage de la page dans le cadre d'un autre site). Elle ne protège donc pas, à elle seule, contre une bibliothèque compromise : c'est l'empreinte (SRI, ci-dessous) qui refuse un fichier modifié. jsDelivr reste autorisé en entier pour l'OCR, en attendant que celui-ci soit chargé avec vérification d'empreinte
+- ✅ Cache hors ligne : une bibliothèque lue dans le cache du service worker est comparée à son empreinte ; une entrée altérée est supprimée et retéléchargée. Au changement de version, seuls les fichiers d'empreinte connue et conforme sont recopiés. Limite : une page de la même adresse (github.io) peut toujours réécrire ce cache ; le vrai remède est un changement d'origine, prévu plus tard
 - ✅ SRI : toute bibliothèque, y compris celles chargées par les workers, l'OCR et l'écriture de PDF, est vérifiée par son empreinte ; la CI compare ces empreintes aux fichiers réellement servis par les CDN
 - ✅ Données de langue de l'OCR : ce sont des données, pas du code, et elles ne sont pas vérifiées par empreinte ; la CSP garantit qu'elles ne peuvent venir que de jsDelivr
 - ✅ Construction DOM sécurisée (pas d'`innerHTML` avec données externes → pas de XSS)
@@ -247,7 +249,7 @@ L'application ne demande ni compilation ni dépendance : `package.json` ne sert 
 
 > **Note (bibliothèques et service worker)** : modifier `index.html`, `commun/` ou `modules/` ne demande rien de particulier — ces fichiers sont servis « réseau d'abord », la nouvelle version s'affiche au rechargement suivant. En revanche, si vous **changez la version d'une bibliothèque CDN** :
 > 1. mettez à jour son URL **et son empreinte** dans `index.html` (attribut `integrity` de la balise) ou dans la table `INTEGRITE` (`modules/convertir/convertir.js`) ; `node tests/verifier-cdn.js` donne l'empreinte réelle ;
-> 2. mettez à jour l'URL dans `sw.js` (`PRECACHE`) et incrémentez sa constante `VERSION` pour purger l'ancien cache ;
+> 2. mettez à jour l'URL dans `sw.js` (`PRECACHE`, et `EMPREINTES` pour les fichiers chargés à la demande), dans le `script-src` de la CSP d'`index.html`, et incrémentez la constante `VERSION` de `sw.js` pour purger l'ancien cache ;
 > 3. pour les tests, épinglez la même version dans `package.json` (SheetJS : archive `https://cdn.sheetjs.com/xlsx-<version>/xlsx-<version>.tgz`, l'éditeur ne publiant plus sur npm).
 
 ---
