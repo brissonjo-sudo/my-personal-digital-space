@@ -522,7 +522,8 @@ const nettoyerOctets = (page, octets, format) => page.evaluate(async ({ o, forma
 }, { o: [...octets], format });
 
 // JPEG : un canvas rouge, encodé par le navigateur, auquel on ajoute le profil en `morceaux` segments APP2 (coupés à `coupe`)
-const jpegAvecIcc = (page, icc, morceaux, coupe) => page.evaluate(async ({ icc, morceaux, coupe }) => {
+// coupe : un point de coupe ou une liste ; ordre : numéros des segments dans l'ordre où on les écrit (défaut 1..n, un numéro omis = segment manquant)
+const jpegAvecIcc = (page, icc, morceaux, coupe, ordre) => page.evaluate(async ({ icc, morceaux, coupe, ordre }) => {
   const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }), x = c.getContext('2d');
   x.fillStyle = '#f00'; x.fillRect(0, 0, 8, 8);
   let base = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95))).arrayBuffer());
@@ -531,10 +532,14 @@ const jpegAvecIcc = (page, icc, morceaux, coupe) => page.evaluate(async ({ icc, 
     if (base[i + 1] === 0xE2) base = Uint8Array.from([...base.subarray(0, i), ...base.subarray(i + n)]); else i += n;
   }
   const apres = 4 + ((base[4] << 8) | base[5]);   // juste après JFIF (APP0)
-  const parts = morceaux === 1 ? [icc] : [icc.slice(0, coupe), icc.slice(coupe)];
-  const segs = parts.flatMap((d, i) => { const n = d.length + 16; return [0xFF, 0xE2, n >> 8, n & 255, ...'ICC_PROFILE'.split('').map(s => s.charCodeAt(0)), 0, i + 1, parts.length, ...d]; });
+  const coupes = morceaux === 1 ? [] : [].concat(coupe), parts = [], bornes = [0, ...coupes, icc.length];
+  for (let i = 0; i + 1 < bornes.length; i++) parts.push(icc.slice(bornes[i], bornes[i + 1]));
+  const segs = (ordre || parts.map((_, i) => i + 1)).flatMap(num => {
+    const d = parts[num - 1], n = d.length + 16;
+    return [0xFF, 0xE2, n >> 8, n & 255, ...'ICC_PROFILE'.split('').map(c => c.charCodeAt(0)), 0, num, parts.length, ...d];
+  });
   return { avec: [...base.subarray(0, apres), ...segs, ...base.subarray(apres)], sans: [...base] };
-}, { icc: [...icc], morceaux, coupe });
+}, { icc: [...icc], morceaux, coupe, ordre });
 
 for (const [titre, morceaux, coupe] of [['un segment', 1], ['deux segments (en-tête, puis balises)', 2, 150]]) {
   test(`JPEG : profil ICC en ${titre}, tout sauf les données de couleur effacé, image et couleurs intactes`, async ({ page }) => {
@@ -701,10 +706,10 @@ test('JPEG : le profil sRGB du navigateur (courbes « para ») garde ses couleur
 });
 
 // ---- Refus quand le profil ne peut pas être nettoyé sans changer les couleurs ----
-const iccDeJpeg = o => {   // profil recollé d'un JPEG (segments APP2 dans l'ordre)
+const iccDeJpeg = o => {   // profil recollé d'un JPEG (segments APP2 triés par numéro, comme Chromium)
   const b = Buffer.from(o), morceaux = [];
-  for (let i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1')); i >= 0; i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1'), i + 1)) morceaux.push(b.subarray(i + 14, i - 2 + b.readUInt16BE(i - 2)));
-  return Buffer.concat(morceaux);
+  for (let i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1')); i >= 0; i = b.indexOf(Buffer.from('ICC_PROFILE\0', 'latin1'), i + 1)) morceaux.push([b[i + 12], b.subarray(i + 14, i - 2 + b.readUInt16BE(i - 2))]);
+  return Buffer.concat(morceaux.sort((x, y) => x[0] - y[0]).map(m => m[1]));
 };
 const profilsWindows = ['sRGB Color Space Profile.icm', 'rtings-icc-profile.icm'].map(f => 'C:/Windows/System32/spool/drivers/color/' + f).filter(f => fs.existsSync(f));
 
@@ -761,4 +766,72 @@ test('PNG : profil de plus de 2 Mo (lisible) ou fabriqué : image refusée, jama
   for (let k = 0; k < petit.readUInt32BE(128); k++) if (petit.toString('latin1', 132 + 12 * k, 136 + 12 * k) === 'desc') petit.writeUInt32BE(20, 140 + 12 * k);
   expect(await refus(page, pngIcc(contenuIccp(petit, 'ICC')), 'png')).toBe(MESSAGE_REFUS);
   expect(await refus(page, pngIcc(contenuIccp(profilICC('vierge'), 'ICC')), 'png'), 'témoin : profil sain accepté').toBeNull();
+});
+
+// ---- Ordre des segments ICC d'un JPEG : Chromium trie par numéro ; il ignore tout le profil si la suite est incohérente ----
+const SEGMENT_ICC = (profil, num, total) => { const n = profil.length + 16, h = Buffer.alloc(18); h.writeUInt16BE(0xFFE2, 0); h.writeUInt16BE(n, 2); h.write('ICC_PROFILE', 4, 'latin1'); h[16] = num; h[17] = total; return Buffer.concat([h, profil]); };
+for (const [ordre, coupes] of [[[2, 1], 150], [[1, 3, 2], [100, 200]], [[3, 2, 1], [100, 200]]]) {
+  test(`JPEG : segments ICC dans l'ordre ${ordre.join(', ')} : profil lu par le navigateur, donc nettoyé et gardé, couleurs identiques`, async ({ page }) => {
+    await ouvrirApp(page);
+    const icc = profilICC(), { avec, sans } = await jpegAvecIcc(page, icc, ordre.length, coupes, ordre);
+    const n = await nettoyerOctets(page, avec);
+    expect(sansMarques(n.octets)).toBe(true);
+    expect(n.retires).toContain(MESSAGE_ICC);
+    verifierProfil(iccDeJpeg(n.octets), icc);
+    const [a, b, s] = [await decoder(page, avec, 'image/jpeg'), await decoder(page, n.octets, 'image/jpeg'), await decoder(page, sans, 'image/jpeg')];
+    expect(proche(a.px, s.px), 'le navigateur applique ce profil (témoin)').toBe(false);
+    expect(proche(b.px, a.px), 'couleurs identiques avant et après').toBe(true);
+  });
+}
+
+test('JPEG : suites de segments ICC que Chromium ignore (manquant, doublon, numéro 0, total 0, total faux, 1/1 parasite) : profil retiré ou nettoyé, couleurs identiques', async ({ page }) => {
+  await ouvrirApp(page);
+  const icc = profilICC();
+  const cas = {
+    manquant: await jpegAvecIcc(page, icc, 3, [100, 200], [1, 3]),
+    doublon: null, numero0: null, total0: null, totalFaux: null, parasite: null,
+  };
+  const deux = await jpegAvecIcc(page, icc, 2, 150), i = deux.avec.findIndex((v, k) => v === 0xFF && deux.avec[k + 1] === 0xE2);
+  const second = i + 2 + ((deux.avec[i + 2] << 8) | deux.avec[i + 3]);
+  const variante = (f) => { const a = [...deux.avec]; f(a); return a; };
+  cas.doublon = variante(a => { a[second + 16] = 1; });                 // 1/2 puis 1/2
+  cas.numero0 = variante(a => { a[i + 16] = 0; });                      // 0/2 puis 2/2
+  cas.total0 = variante(a => { a[i + 17] = 0; a[second + 17] = 0; });   // total 0
+  cas.totalFaux = variante(a => { a[i + 17] = 3; a[second + 17] = 3; }); // 1/3 puis 2/3 : il en manque un
+  cas.parasite = [...deux.avec.slice(0, i), ...SEGMENT_ICC(profilICC('vierge'), 1, 1), ...deux.avec.slice(i)];   // 1/1 puis la suite 1/2, 2/2
+  cas.manquant = cas.manquant.avec;
+  for (const [nom, avec] of Object.entries(cas)) {
+    const n = await nettoyerOctets(page, avec);
+    expect(sansMarques(n.octets), nom).toBe(true);
+    const [a, b, s] = [await decoder(page, avec, 'image/jpeg'), await decoder(page, n.octets, 'image/jpeg'), await decoder(page, deux.sans, 'image/jpeg')];
+    if (nom !== 'parasite') expect(proche(a.px, s.px), nom + ' : le navigateur ignore ce profil (témoin)').toBe(true);   // 1/1 parasite : Chromium en applique une partie ; tout est gardé, nettoyé
+    expect(proche(b.px, a.px), nom + ' : couleurs identiques').toBe(true);
+  }
+});
+
+test('PNG : nom d\'iCCP de plus de 80 octets : Chromium ignore le profil, retiré en silence ; à 80 octets il l\'applique, gardé (renommé) ; couleurs identiques', async ({ page }) => {
+  await ouvrirApp(page);
+  const icc = profilICC('vierge'), long = pngIcc(contenuIccp(icc, 'x'.repeat(81))), limite = pngIcc(contenuIccp(icc, 'x'.repeat(80)));
+  const [n, m] = [await nettoyerPng(page, long), await nettoyerPng(page, limite)];
+  expect(compte(Buffer.from(n.octets), 'iCCP')).toBe(0);
+  expect(compte(Buffer.from(m.octets), 'iCCP')).toBe(1);
+  const [a, b, s, c, d] = [await decoder(page, long, 'image/png'), await decoder(page, n.octets, 'image/png'), await decoder(page, pngIcc(), 'image/png'),
+    await decoder(page, limite, 'image/png'), await decoder(page, m.octets, 'image/png')];
+  expect(proche(a.px, s.px), '81 octets : le navigateur ignore ce profil (témoin)').toBe(true);
+  expect(proche(b.px, a.px), '81 octets : couleurs identiques').toBe(true);
+  expect(proche(c.px, s.px), '80 octets : le navigateur applique ce profil (témoin)').toBe(false);
+  expect(proche(d.px, c.px), '80 octets : couleurs identiques').toBe(true);
+});
+
+test('JPEG et PNG : profil que le navigateur rejette (acsp absent, nombre de balises impossible) : retiré en silence, sans refus', async ({ page }) => {
+  await ouvrirApp(page);
+  const sansAcsp = profilICC(); sansAcsp.write('xxxx', 36);
+  const absurde = Buffer.concat([Buffer.alloc(128), Buffer.from('desc' + 'JPEG-ICC-DMDD-SECRET')]);   // 128 zéros puis du texte (essai secu-C)
+  for (const icc of [sansAcsp, absurde]) {
+    const { avec } = await jpegAvecIcc(page, icc, 1), j = await nettoyerOctets(page, avec);
+    expect(contient(Buffer.from(j.octets), 'ICC_PROFILE')).toBe(false);
+    expect(sansMarques(j.octets)).toBe(true);
+    const p = await nettoyerPng(page, pngIcc(contenuIccp(icc, 'ICC')));
+    expect(compte(Buffer.from(p.octets), 'iCCP')).toBe(0);
+  }
 });

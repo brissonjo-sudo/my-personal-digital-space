@@ -169,7 +169,7 @@
   function effacerIcc(p) {
     if (p.length < 132) return { change: false, ident: false };
     const n = u32(p, 128), debut = 132 + 12 * n;
-    if (debut > p.length) return { retirer: true };
+    if (ascii(p, 36, 4) !== 'acsp' || debut > p.length) return { invalide: true };   // le navigateur rejette ce profil : sans effet sur les couleurs, retiré
     const garde = new Uint8Array(p.length), benin = new Uint8Array(p.length), reserves = [], gardees = [], textes = [];
     let change = false, ident = false;
     garde.fill(1, 0, 100);
@@ -214,24 +214,30 @@
   // Le retrait pur et simple d'un profil que le navigateur lit changerait les couleurs : l'image est refusée en retrait sans perte
   const MSG_REFUS = 'Profil de couleur impossible à nettoyer sans changer les couleurs : utilisez Redimensionner/Convertir, qui convertit en sRGB.';
 
-  // JPEG : un profil est découpé en segments APP2 « ICC_PROFILE\0 », numéro, total, morceau. Chaque profil (suite de segments 1 à n) est
-  // recollé, nettoyé, remis en place. Une suite incohérente est ignorée par les navigateurs (vérifié dans Chromium : mêmes couleurs que sans
-  // profil) : elle est retirée avec tout ce qui la suit. Un profil fabriqué, lui, peut être lu : l'image est refusée.
+  // JPEG : un profil est découpé en segments APP2 « ICC_PROFILE\0 », numéro, total, morceau. Comme Chromium, les segments sont triés par
+  // numéro (l'ordre dans le fichier n'importe pas) ; la suite doit être 1..n, une fois chacun, avec le même total n. Elle est alors recollée,
+  // nettoyée, remise en place. Sinon Chromium ignore tout le profil (vérifié : mêmes couleurs que sans profil) : repli sur les suites
+  // consécutives valides, nettoyées ; la première suite incohérente est retirée avec tout ce qui la suit. Profil rejeté par le navigateur
+  // (acsp absent, nombre de balises impossible) : retiré. Profil fabriqué mais lisible : l'image est refusée.
   function iccJpeg(segments, garde, retires) {
-    for (let i = 0; i < segments.length;) {
-      const n = segments[i][17], profil = segments.slice(i, i + n);
-      if (!(n >= 1 && profil.length === n && profil.every((c, k) => c.length >= 18 && c[16] === k + 1 && c[17] === n))) {
-        for (const c of segments.slice(i)) garde.splice(garde.indexOf(c), 1);
-        retires.add(MSG_ICC);
-        return;
-      }
+    const retirer = cs => { for (const c of cs) garde.splice(garde.indexOf(c), 1); retires.add(MSG_ICC); };
+    const suite = (cs, n) => n >= 1 && cs.length === n && cs.every((c, k) => c.length >= 18 && c[16] === k + 1 && c[17] === n);
+    const nettoyerSuite = profil => {
       const tout = assembler(profil.map(c => c.subarray(18))), r = effacerIcc(tout);
+      if (r.invalide) return retirer(profil);
       if (r.retirer) throw echec(MSG_REFUS);
       if (r.change) {
         let q = 0;
         for (const c of profil) { c.set(tout.subarray(q, q + c.length - 18), 18); q += c.length - 18; }
       }
       if (r.ident) retires.add(MSG_ICC);
+    };
+    const tri = segments.slice().sort((x, y) => (x[16] | 0) - (y[16] | 0));
+    if (segments.length && suite(tri, tri.length)) return nettoyerSuite(tri);
+    for (let i = 0; i < segments.length;) {
+      const n = segments[i][17], profil = segments.slice(i, i + n);
+      if (!suite(profil, n)) return retirer(segments.slice(i));
+      nettoyerSuite(profil);
       i += n;
     }
   }
@@ -263,11 +269,12 @@
   }
   async function iccPng(c) {   // contenu du bloc iCCP → { bloc : bloc complet | null (inchangé), retire : bloc à retirer, signal : à signaler }
     const z = c.indexOf(0);
-    if (z < 1 || c[z + 1] !== 0) return { retire: true, signal: true };
+    if (z < 1 || z > 80 || c[z + 1] !== 0) return { retire: true, signal: true };   // nom vide ou de plus de 80 octets : Chromium ignore le profil (à 80 il l'applique)
     let profil;
     try { profil = await gonfler(c.subarray(z + 2)); }
     catch (e) { if (e && e.name === 'Image') throw e; return { retire: true, signal: true }; }   // flux invalide ou tronqué
     const nom = ascii(c, 0, z), r = effacerIcc(profil);
+    if (r.invalide) return { retire: true, signal: true };
     if (r.retirer) throw echec(MSG_REFUS);
     const signal = r.ident || !NOM_PNG_STD.test(nom);
     if (!r.change && nom === 'ICC') return { bloc: null, signal };
