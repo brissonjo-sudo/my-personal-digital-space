@@ -159,27 +159,75 @@ test('un changement de VERSION recopie les vrais fichiers du moteur OCR (Tessera
   expect(r).toEqual({ vieux: false, moteur: [true, true, true, true], langue: false });
 });
 
-// ---- D2 : le cache d'une version naît vide ----
+// ---- D2 / D4 : réinstallation sans changement de VERSION (sw.js modifié, même nom de cache) ----
+// L'installation est rejouée par un événement 'install' sur le worker actif : le cache actif est celui qu'elle met à jour.
 
-test('l\'installation repart d\'un cache vide : un poison posé d\'avance dans le cache de la version est écarté', async ({ page, context }) => {
+test('réinstallation sans changer VERSION : le moteur OCR et libheif (empreinte conforme) restent en cache, la langue part', async ({ page, context }) => {
   await pret(page);
   const [sw] = context.serviceWorkers();
+  const [urls, langue] = await page.evaluate(() => [
+    [...Object.keys(INTEGRITE).filter(u => u.includes('tesseract')), Object.keys(MPDS.pdfjs.INTEGRITE).find(u => u.endsWith('libheif-bundle.js'))], OCR.langues + '/fra.traineddata.gz']);
+  expect(urls).toHaveLength(5);
+  const r = await sw.evaluate(async ([c, urls, langue]) => {
+    let cache = await caches.open(c);
+    for (const u of urls) await cache.put(u, await fetch(u));   // comme après un premier usage en ligne
+    await cache.put(langue, new Response('donnees'));
+    const attente = ExtendableEvent.prototype.waitUntil; let p;
+    ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
+    self.dispatchEvent(new ExtendableEvent('install'));
+    let erreur = null; await p.catch(e => { erreur = String(e); });
+    ExtendableEvent.prototype.waitUntil = attente;
+    cache = await caches.open(c);   // nouvelle poignée : l'ancienne verrait encore un cache supprimé
+    return { erreur, gardes: await Promise.all(urls.map(async u => !!(await cache.match(u)))), langue: !!(await cache.match(langue)), total: (await cache.keys()).length };
+  }, [CACHE, urls, langue]);
+  expect(r.erreur).toBeNull();
+  expect(r.gardes).toEqual([true, true, true, true, true]);
+  expect(r.langue).toBe(false);
+  expect(r.total).toBeGreaterThan(50);
+});
+
+test('réinstallation en échec (CDN du précache injoignable) : le cache actif n\'est pas modifié, l\'application se charge hors ligne', async ({ page, context }) => {
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  const avant = await sw.evaluate(async c => (await (await caches.open(c)).keys()).map(k => k.url).sort(), CACHE);
   const r = await sw.evaluate(async c => {
-    const cache = await caches.open(c);
-    const cibles = (await cache.keys()).map(k => k.url).filter(u => /(pdf-lib\.min\.js|commun\/coeur\.js|icone\.svg)$/.test(u));
+    const fetchInitial = self.fetch;
+    self.fetch = (r, i) => String(r.url || r).endsWith('/pdf.worker.min.js') ? Promise.reject(new TypeError('CDN injoignable')) : fetchInitial.call(self, r, i);
+    const attente = ExtendableEvent.prototype.waitUntil; let p;
+    ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
+    self.dispatchEvent(new ExtendableEvent('install'));
+    let erreur = null; await p.catch(e => { erreur = String(e); });
+    ExtendableEvent.prototype.waitUntil = attente; self.fetch = fetchInitial;
+    return { erreur, apres: (await (await caches.open(c)).keys()).map(k => k.url).sort() };
+  }, CACHE);
+  expect(r.erreur).not.toBeNull();
+  expect(r.apres).toEqual(avant);
+  await context.setOffline(true);
+  await page.reload();
+  await ouvrirApp(page);
+});
+
+test('réinstallation sans changer VERSION : poison posé d\'avance (précache, entrées à empreinte) remplacé ou supprimé', async ({ page, context }) => {
+  await pret(page);
+  const [sw] = context.serviceWorkers();
+  const hors = await page.evaluate(() => [Object.keys(MPDS.pdfjs.INTEGRITE).find(u => u.endsWith('libheif-bundle.js')), Object.keys(INTEGRITE).find(u => u.endsWith('tesseract/dist/worker.min.js') || u.endsWith('dist/worker.min.js'))]);
+  const r = await sw.evaluate(async ([c, hors]) => {
+    let cache = await caches.open(c);
+    const cibles = [...(await cache.keys()).map(k => k.url).filter(u => /(pdf-lib\.min\.js|commun\/coeur\.js|icone\.svg|pdf\.min\.js)$/.test(u)), ...hors];
     for (const u of cibles) await cache.put(u, new Response('POISON'));
     const attente = ExtendableEvent.prototype.waitUntil; let p;
     ExtendableEvent.prototype.waitUntil = function (x) { p = x; return attente.call(this, x); };
-    self.dispatchEvent(new ExtendableEvent('install')); await p;   // installation (relancée sur le même cache)
+    self.dispatchEvent(new ExtendableEvent('install')); await p;
     ExtendableEvent.prototype.waitUntil = attente;
-    const apres = await caches.open(c);
+    cache = await caches.open(c);   // nouvelle poignée : l'ancienne verrait encore un cache supprimé
     const empoisonnees = [];
-    for (const k of await apres.keys()) if ((await (await apres.match(k)).clone().text()).slice(0, 6) === 'POISON') empoisonnees.push(k.url);
-    return { cibles: cibles.length, empoisonnees, total: (await apres.keys()).length };
-  }, CACHE);
-  expect(r.cibles).toBe(3);
+    for (const k of await cache.keys()) if ((await (await cache.match(k)).clone().text()).slice(0, 6) === 'POISON') empoisonnees.push(k.url);
+    return { cibles: cibles.length, empoisonnees, hors: await Promise.all(hors.map(async u => !!(await cache.match(u)))), total: (await cache.keys()).length };
+  }, [CACHE, hors]);
+  expect(r.cibles).toBe(6);
   expect(r.empoisonnees).toEqual([]);
-  expect(r.total).toBeGreaterThan(50);   // reconstitué
-  await page.reload();   // l'application repart du cache neuf
+  expect(r.hors).toEqual([false, false]);   // supprimées : retéléchargées au prochain usage
+  expect(r.total).toBeGreaterThan(50);
+  await page.reload();   // l'application repart du cache réparé
   await ouvrirApp(page);
 });

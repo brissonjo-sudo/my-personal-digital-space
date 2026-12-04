@@ -140,12 +140,32 @@ async function remplir(cache) {
   await Promise.all(PRECACHE_OPTIONNEL.filter(manque).map(u => cache.add(new Request(u, { mode: 'cors' })).catch(() => {})));
 }
 
+// Installation (y compris quand sw.js change sans que VERSION change : le cache actif est alors celui qu'on met à jour).
+// Jamais de suppression avant d'avoir réussi : 1. tout le précache est téléchargé d'abord (une panne laisse le cache intact),
+// 2. puis écrit par-dessus les entrées existantes (un poison posé d'avance est écrasé), 3. puis les autres entrées sont triées.
+const ESSENTIELS = new Set(PRECACHE.map(u => new URL(u, self.location).href));
+async function reinstaller(cache) {
+  const recus = await Promise.all(PRECACHE.map(async u => {
+    const req = new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin', cache: 'no-cache' });
+    const rep = await fetch(req);
+    if (!rep.ok) throw new Error(`${u} : erreur HTTP ${rep.status}`);
+    await rep.clone().arrayBuffer();   // lit tout : un corps non lu garde sa connexion (6 par hôte) et bloquerait les autres téléchargements
+    return [req, rep];
+  }));
+  for (const [req, rep] of recus) await cache.put(req, rep);
+  // Hors précache, une entrée n'est gardée que si son empreinte est connue et conforme (moteur OCR, libheif, pdf-lib, marked).
+  // Les données de langue de l'OCR, sans empreinte avant la PR 7, sont supprimées : Tesseract les relit depuis son IndexedDB.
+  for (const req of await cache.keys()) {
+    if (ESSENTIELS.has(req.url)) continue;
+    const rep = await cache.match(req);
+    if (!(EMPREINTES[req.url] && rep && await verifie(rep, EMPREINTES[req.url]))) await cache.delete(req);
+  }
+  await remplir(cache);   // pdf-lib et marked (précache optionnel) supprimées ci-dessus car altérées, ou jamais reçues
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    // Le cache de cette version naît vide : tout ce qu'il contient avant l'installation (posé d'avance par une page de même
-    // origine) est illégitime, et remplir ne comble que les manques.
-    await caches.delete(VERSION);
-    await remplir(await caches.open(VERSION));
+    await reinstaller(await caches.open(VERSION));
     await self.skipWaiting();
   })());
 });
