@@ -427,23 +427,34 @@ test('vignette : lecture des octets refusée (fichier devenu illisible) : aucune
 // ---- Profil ICC : ne garder que les données de couleur (tout le reste du profil effacé) ----
 const zlib = require('zlib');
 const MARQUES_ICC = ['Apple Inc.', 'iPhone 15 Pro de Jo', 'APPLiP15', 'id-secret-123456', 'Profil iPhone de Jo', 'desc-secret', 'cprt-secret',
-  'prive-icc-secret', 'fin-icc-secret', 'JPEG-ICC-DMDD-SECRET'];
+  'prive-icc-secret', 'fin-icc-secret', 'JPEG-ICC-DMDD-SECRET', 'SERIAL-0042', 'Bureau de Jo', 'xyz-extra-12', 'curv-extra-sec', 'para-extra-sec', 'rsv!'];
 const DATE_ICC = Buffer.from([0x07, 0xEA, 0, 11, 0, 30]);   // 2026-11-30
 const MESSAGE_ICC = 'profil couleur (appareil, date)';
 const COLORI_TEST = ['wtpt', 'rXYZ', 'gXYZ', 'bXYZ', 'rTRC', 'gTRC', 'bTRC'];
 // Profil matrice / courbes valide (gamma 1,0) dont le rouge et le vert sont permutés : le navigateur l'applique (le rouge devient vert),
 // ce qui rend la comparaison avant / après significative. mode :
 //  'marques' : fabricant, modèle, date, créateur, identifiant, dmnd, dmdd, desc et cprt personnalisés, balise privée, texte en fin de profil ;
-//  'usuel'   : date et textes usuels (desc « sRGB », cprt « Google Inc. 2016 »), rien qui identifie ; 'vierge' : aucun champ non nul.
+//  'usuel'   : date et textes usuels (desc « sRGB », cprt « Google Inc. 2016 »), rien qui identifie ; 'vierge' : aucun champ non nul ;
+//  'iec' : profil sRGB de HP / IEC (en-tête « IEC sRGB », créateur « HP », dmnd, dmdd, desc, cprt, vued usuels) ; 'p3' : desc du canvas P3 de Chrome.
+//  'marques' ajoute aussi mmod (fabricant, modèle, série de l'écran), vued, des octets réservés non nuls et du texte derrière XYZ et curv.
 function profilICC(mode = 'marques') {
   const xyz = (x, y, z) => { const b = Buffer.alloc(20); b.write('XYZ ', 0); [x, y, z].forEach((v, i) => b.writeInt32BE(Math.round(v * 65536), 8 + 4 * i)); return b; };
-  const courbe = () => { const b = Buffer.alloc(14); b.write('curv', 0); b.writeUInt32BE(1, 8); b.writeUInt16BE(0x0100, 12); return b; };   // gamma 1,0
+  const courbe = (extra = '') => { const b = Buffer.alloc(14); b.write('curv', 0); b.writeUInt32BE(1, 8); b.writeUInt16BE(0x0100, 12); return Buffer.concat([b, Buffer.from(extra)]); };   // gamma 1,0
+  const para = extra => { const b = Buffer.alloc(16); b.write('para', 0); b.writeInt32BE(65536, 12); return Buffer.concat([b, Buffer.from(extra)]); };   // fonction de type 0, gamma 1,0
+  const plus = (b, extra) => Buffer.concat([b, Buffer.from(extra)]);
+  const marq = mode === 'marques';
   const desc = s => { const b = Buffer.alloc(12 + s.length + 1); b.write('desc', 0); b.writeUInt32BE(s.length + 1, 8); b.write(s, 12); return b; };
   const texte = s => { const b = Buffer.alloc(8 + s.length + 1); b.write('text', 0); b.write(s, 8); return b; };
-  const balises = [['wtpt', xyz(0.9642, 1, 0.8249)], ['rXYZ', xyz(0.3851, 0.7169, 0.0971)], ['gXYZ', xyz(0.4360, 0.2225, 0.0139)],
-    ['bXYZ', xyz(0.1431, 0.0606, 0.7141)], ['rTRC', courbe()], ['gTRC', courbe()], ['bTRC', courbe()]];
+  const wtpt = xyz(0.9642, 1, 0.8249); if (marq) wtpt.write('rsv!', 4);   // octets réservés non nuls
+  const balises = [['wtpt', wtpt], ['rXYZ', marq ? plus(xyz(0.3851, 0.7169, 0.0971), 'xyz-extra-12') : xyz(0.3851, 0.7169, 0.0971)],
+    ['gXYZ', xyz(0.4360, 0.2225, 0.0139)], ['bXYZ', xyz(0.1431, 0.0606, 0.7141)], ['rTRC', courbe()], ['gTRC', marq ? para('para-extra-sec') : courbe()],
+    ['bTRC', courbe(marq ? 'curv-extra-sec' : '')]];
   if (mode === 'marques') balises.push(['dmnd', desc('Apple Inc.')], ['dmdd', desc('iPhone 15 Pro de Jo')], ['desc', desc('desc-secret')],
-    ['cprt', texte('cprt-secret')], ['prVt', texte('prive-icc-secret')]);
+    ['cprt', texte('cprt-secret')], ['prVt', texte('prive-icc-secret')], ['mmod', Buffer.concat([Buffer.from('mmod\0\0\0\0APPL'), Buffer.from('SERIAL-0042')])],
+    ['vued', desc('Bureau de Jo')]);
+  if (mode === 'iec') balises.push(['dmnd', desc('IEC http://www.iec.ch')], ['dmdd', desc('IEC 61966-2.1 Default RGB colour space - sRGB')],
+    ['desc', desc('sRGB IEC61966-2.1')], ['cprt', texte('Copyright (c) 1998 Hewlett-Packard Company')], ['vued', desc('Reference Viewing Condition in IEC61966-2.1')]);
+  if (mode === 'p3') balises.push(['desc', desc('Display P3 Gamut with sRGB Transfer')]);
   if (mode === 'usuel') balises.push(['desc', desc('sRGB')], ['cprt', texte('Google Inc. 2016')]);
   const table = Buffer.alloc(4 + 12 * balises.length); table.writeUInt32BE(balises.length, 0);
   let off = 128 + table.length;
@@ -457,7 +468,8 @@ function profilICC(mode = 'marques') {
     ent.write('appl', 4); [2026, 11, 30, 9, 41, 0].forEach((v, i) => ent.writeUInt16BE(v, 24 + 2 * i));
     ent.write('APPL', 40); ent.write('APPLiP15', 48); ent.write('APPL', 80); ent.write('id-secret-123456', 84);
   }
-  if (mode === 'usuel') ent.writeUInt16BE(2016, 24);
+  if (mode === 'usuel' || mode === 'p3') ent.writeUInt16BE(2016, 24);
+  if (mode === 'iec') { ent.writeUInt16BE(1998, 24); ent.write('IEC sRGB', 48); ent.write('HP  ', 80); }
   const icc = Buffer.concat([ent, table, ...corps, ...(mode === 'marques' ? [Buffer.from('fin-icc-secret')] : [])]); icc.writeUInt32BE(icc.length, 0);
   return icc;
 }
@@ -471,7 +483,14 @@ function verifierProfil(nettoye, original) {
   let vues = 0;
   for (let k = 0; k < n; k++) {
     const e = 132 + 12 * k, sig = original.toString('latin1', e, e + 4), o = original.readUInt32BE(e + 4), s = original.readUInt32BE(e + 8);
-    if (COLORI_TEST.includes(sig)) { expect(nettoye.subarray(o, o + s), sig).toEqual(original.subarray(o, o + s)); vues++; }
+    if (COLORI_TEST.includes(sig)) {
+      const utile = { rXYZ: 20, bTRC: 14, }[sig] || (original.toString('latin1', o, o + 4) === 'para' ? 16 : s);   // texte derrière XYZ et curv : hors zone utile, effacé
+      expect(nettoye.subarray(o, o + 4), sig).toEqual(original.subarray(o, o + 4));
+      expect(nettoye.subarray(o + 4, o + 8), sig + ' : octets réservés').toEqual(Buffer.alloc(4));
+      expect(nettoye.subarray(o + 8, o + utile), sig).toEqual(original.subarray(o + 8, o + utile));
+      expect(nettoye.subarray(o + utile, o + s), sig + ' : au-delà de la zone utile').toEqual(Buffer.alloc(s - utile));
+      vues++;
+    }
   }
   expect(vues).toBe(COLORI_TEST.length);
 }
@@ -621,4 +640,45 @@ test('PNG : une image qui n\'avait que son profil ICC n\'affiche plus « Aucune 
   await traiter(page);
   await expect(page.locator('.img-retires')).toContainText(MESSAGE_ICC);
   await expect(page.locator('.img-retires')).not.toContainText('Aucune métadonnée trouvée');
+});
+
+test('JPEG et PNG : profils sRGB de HP / IEC et P3 de Chrome (champs usuels) : nettoyés sans rien signaler', async ({ page }) => {
+  await ouvrirApp(page);
+  for (const mode of ['iec', 'p3']) {
+    const icc = profilICC(mode);
+    const { avec } = await jpegAvecIcc(page, icc, 1);
+    const j = await nettoyerOctets(page, avec);
+    expect(j.retires, mode).toEqual([]);
+    const p = await nettoyerPng(page, pngIcc(contenuIccp(icc, mode === 'iec' ? 'sRGB IEC61966-2.1' : 'Display P3')));
+    expect(p.retires, mode).toEqual([]);
+    verifierProfil(iccpDe(Buffer.from(p.octets)).profil, icc);
+  }
+});
+
+test('JPEG : profil ICC fabriqué (balise dans l\'en-tête, dans la table, ou plus grande que le profil) : retiré en entier, signalé', async ({ page }) => {
+  await ouvrirApp(page);
+  for (const [champ, valeur] of [[136, 0], [136, 140], [140, 0xFFFF]]) {   // offset 0, offset dans la table, taille démesurée de la 1re balise
+    const icc = profilICC(); icc.writeUInt32BE(valeur, champ);
+    const { avec } = await jpegAvecIcc(page, icc, 1);
+    const n = await nettoyerOctets(page, avec);
+    expect(contient(Buffer.from(n.octets), 'ICC_PROFILE'), String([champ, valeur])).toBe(false);
+    expect(n.retires).toContain(MESSAGE_ICC);
+  }
+});
+
+test('JPEG : le profil sRGB du navigateur (courbes « para ») garde ses couleurs après nettoyage', async ({ page }) => {
+  await ouvrirApp(page);
+  const r = await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }), x = c.getContext('2d');
+    x.fillStyle = '#3366cc'; x.fillRect(0, 0, 8, 8);
+    const o = new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.95))).arrayBuffer());
+    const n = await MPDS.imgMeta.nettoyer(o), lire = async b => {
+      const m = await createImageBitmap(new Blob([b], { type: 'image/jpeg' })), k = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d');
+      k.drawImage(m, 0, 0); return [...k.getImageData(4, 4, 1, 1).data];
+    };
+    return { avant: await lire(o), apres: await lire(n.octets), profil: new TextDecoder('latin1').decode(n.octets).includes('ICC_PROFILE'), retires: n.retires };
+  });
+  expect(r.profil).toBe(true);
+  expect(r.apres).toEqual(r.avant);
+  expect(r.retires).toEqual([]);
 });

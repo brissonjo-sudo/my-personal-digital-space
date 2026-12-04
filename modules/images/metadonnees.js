@@ -125,14 +125,17 @@
   // ---- Profil ICC (JPEG APP2, PNG iCCP) ----
   // Gardé pour les couleurs seulement. Dans le profil, tout est mis à zéro (sans changer ni tailles ni positions) sauf :
   // l'en-tête (hors date 24-35, fabricant et modèle 48-55, créateur et identifiant 80-99, réservé 100-127), la table des balises,
-  // les données des balises colorimétriques (COLORI), et les 8 premiers octets (type, réservé) des autres : desc, cprt, dmnd, dmdd,
-  // balises privées. Octets non référencés, texte ajouté en fin de profil et remplissage sont effacés.
+  // les données des balises colorimétriques (COLORI, bornées à la taille utile de leur type pour XYZ, curv, para), et les 8 premiers octets
+  // (type, réservé) des autres : desc, cprt, dmnd, dmdd, vued, mmod (fabricant, modèle, série de l'écran), balises privées. Les octets
+  // 4-7 (réservés) de toute balise sont effacés. Octets non référencés, texte ajouté en fin de profil et remplissage sont effacés.
+  // Une balise dont les données chevauchent l'en-tête ou la table, ou dépassent le profil : profil fabriqué, retiré en entier.
+  // shortcut : les autres types colorimétriques (A2B0, B2A0, chad…) sont gardés entiers : un producteur hostile peut y cacher des données.
   // Un profil de moins de 132 octets (en-tête et nombre de balises incomplets) n'est pas reconnu comme tel : gardé tel quel.
   const MSG_ICC = 'profil couleur (appareil, date)';
   const COLORI = new Set(['wtpt', 'bkpt', 'rXYZ', 'gXYZ', 'bXYZ', 'rTRC', 'gTRC', 'bTRC', 'kTRC', 'chad', 'chrm', 'A2B0', 'A2B1', 'A2B2',
-    'B2A0', 'B2A1', 'B2A2', 'gamt', 'lumi', 'meas', 'tech', 'vued', 'view', 'cicp', 'mmod']);
+    'B2A0', 'B2A1', 'B2A2', 'gamt', 'lumi', 'meas', 'tech', 'view', 'cicp']);
   // Textes usuels de desc / cprt (profils sRGB, P3, Adobe, navigateurs) : les effacer ne signale rien, tout autre texte est signalé
-  const TEXTE_STD = /^(srgb( iec61966-2\.1| built-in)?|display p3|adobe rgb \(1998\)|generic rgb profile|google inc\. 2016|no copyright, use freely|(copyright|\(c\)).{0,60}\b(hewlett-packard|apple|google|adobe|color\.org|international color consortium)\b.{0,40})$/i;
+  const TEXTE_STD = /^(srgb( iec61966-2\.1| built-in)?|display p3|adobe rgb \(1998\)|generic rgb profile|google inc\. 2016|display p3 gamut with srgb transfer|iec http:\/\/www\.iec\.ch|iec 61966-2\.1 default rgb colour space - srgb|reference viewing condition in iec ?61966-2\.1|no copyright, use freely|(copyright|\(c\)).{0,60}\b(hewlett-packard|apple|google|adobe|color\.org|international color consortium)\b.{0,40})$/i;
   const NOM_PNG_STD = /^(icc( profile)?|srgb( iec61966-2\.1| built-in)?|display p3|adobe rgb \(1998\))$/i;
   const u32 = (p, i) => ((p[i] << 24) | (p[i + 1] << 16) | (p[i + 2] << 8) | p[i + 3]) >>> 0;
   function texteIcc(p, o, s) {   // texte d'une balise desc / cprt (types desc, mluc, text), null si illisible
@@ -153,20 +156,33 @@
   // (la date seule, ou un texte usuel, change sans identifier)
   function effacerIcc(p) {
     if (p.length < 132) return { change: false, ident: false };
-    const garde = new Uint8Array(p.length), benin = new Uint8Array(p.length);
+    const n = u32(p, 128), debut = 132 + 12 * n;
+    if (debut > p.length) return { retirer: true };
+    const garde = new Uint8Array(p.length), benin = new Uint8Array(p.length), reserves = [];
     garde.fill(1, 0, 100);
     for (const [a, b] of [[24, 36], [48, 56], [80, 100]]) garde.fill(0, a, b);
     benin.fill(1, 24, 36);
-    const n = Math.min(u32(p, 128), Math.floor((p.length - 132) / 12));
-    garde.fill(1, 128, 132 + 12 * n);
+    if (ascii(p, 48, 8) === 'IEC sRGB') benin.fill(1, 48, 56);   // profil sRGB de HP / IEC : fabricant « IEC », modèle « sRGB », créateur « HP »
+    if (ascii(p, 80, 4) === 'HP  ') benin.fill(1, 80, 84);
+    garde.fill(1, 128, debut);
     for (let k = 0; k < n; k++) {
-      const e = 132 + 12 * k, sig = ascii(p, e, 4), o = u32(p, e + 4), s = Math.min(u32(p, e + 8), p.length - Math.min(o, p.length));
-      if (COLORI.has(sig)) garde.fill(1, o, o + s);
-      else {
-        garde.fill(1, o, o + Math.min(8, s));
-        if (sig === 'desc' || sig === 'cprt') { const t = texteIcc(p, o, s); if (t !== null && TEXTE_STD.test(t.trim())) benin.fill(1, o, o + s); }
+      const e = 132 + 12 * k, sig = ascii(p, e, 4), o = u32(p, e + 4), s = u32(p, e + 8);
+      if (o < debut || o + s > p.length) return { retirer: true };
+      const type = s >= 12 ? ascii(p, o, 4) : '';
+      let gardes = Math.min(8, s);
+      if (COLORI.has(sig)) {
+        gardes = s;
+        if (type === 'XYZ ') gardes = Math.min(s, 20);
+        else if (type === 'curv') gardes = Math.min(s, 12 + 2 * u32(p, o + 8));
+        else if (type === 'para') gardes = Math.min(s, 12 + 4 * ([1, 3, 4, 5, 7][(p[o + 8] << 8) | p[o + 9]] || 0));
+      } else if (['desc', 'cprt', 'dmnd', 'dmdd', 'vued'].includes(sig)) {
+        const t = texteIcc(p, o, s);
+        if (t !== null && TEXTE_STD.test(t.trim())) benin.fill(1, o, o + s);
       }
+      garde.fill(1, o, o + gardes);
+      if (s >= 8) reserves.push(o + 4);
     }
+    for (const r of reserves) garde.fill(0, r, r + 4);
     let change = false, ident = false;
     for (let i = 0; i < p.length; i++) if (!garde[i] && p[i]) { p[i] = 0; change = true; if (!benin[i]) ident = true; }
     return { change, ident };
@@ -183,6 +199,7 @@
         return;
       }
       const tout = assembler(profil.map(c => c.subarray(18))), r = effacerIcc(tout);
+      if (r.retirer) { for (const c of profil) garde.splice(garde.indexOf(c), 1); retires.add(MSG_ICC); i += n; continue; }
       if (r.change) {
         let q = 0;
         for (const c of profil) { c.set(tout.subarray(q, q + c.length - 18), 18); q += c.length - 18; }
@@ -215,7 +232,9 @@
     try {
       const z = c.indexOf(0);
       if (z < 1 || c[z + 1] !== 0) throw new Error('iCCP illisible');
-      const profil = await gonfler(c.subarray(z + 2)), nom = ascii(c, 0, z), r = effacerIcc(profil), signal = r.ident || !NOM_PNG_STD.test(nom);
+      const profil = await gonfler(c.subarray(z + 2)), nom = ascii(c, 0, z), r = effacerIcc(profil);
+      if (r.retirer) throw new Error('profil fabriqué');
+      const signal = r.ident || !NOM_PNG_STD.test(nom);
       if (!r.change && nom === 'ICC') return { bloc: null, signal };
       const corps = assembler([new Uint8Array([0x69, 0x43, 0x43, 0x50, 0x49, 0x43, 0x43, 0, 0]), await comprimer(profil)]);
       const n = corps.length - 4, crc = crc32(corps);

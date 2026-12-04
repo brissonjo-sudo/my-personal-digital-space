@@ -677,7 +677,11 @@ test('coffre : phrases faibles refusées (courte, caractère répété, mot de p
     'azertyuiopqsdfgh', 'AZERTYUIOPQSDFGH', '1234567890123456', 'un de la le va', 'ab cd ef gh ij',
     // phrases qui passaient : liste de mots courants + chiffres ou ponctuation, périodiques, presque un seul caractère, mots répétés
     'azertyuiop123456', 'motdepasse1234!!', 'password12345678', 'Mot de passe 1234 !!', 'abcdabcdabcdabcd', '1212121212121212',
-    '0000000000000001', 'aaaaaaaaaaaaaaaB', 'aaa aaa aaa aaa', 'chat chat chat chat', 'abcdefabcdefabcdef', 'bonjour bonjour bonjour'];
+    '0000000000000001', 'aaaaaaaaaaaaaaaB', 'aaa aaa aaa aaa', 'chat chat chat chat', 'abcdefabcdefabcdef', 'bonjour bonjour bonjour',
+    // deuxième revue : motif tronqué, mots de la liste mis bout à bout, « leet »
+    'azertyuiopazerty', 'passwordpassword1', 'bonjourbonjour12', 'motdepassesoleil', 'mot de passe soleil', 'p4ssw0rd12345678',
+    'P@ssw0rd2026!!!!', 'abcdefabcdefabcd', 'qwertyqwertyqwer',
+    '7abcdefabcdefabcdef9', 'p4sswordsoleil12'];
   const r = await essaiEnregistrer(page, refusees);
   for (const p of refusees) expect(r[p], JSON.stringify(p)).toBe(REFUS_FAIBLE);
   expect(await coffreBrut(page)).toBeNull();                 // rien d'enregistré
