@@ -132,7 +132,7 @@
     Fn: ['*', { ...F('FunctionType Domain Range Size BitsPerSample Order Encode Decode C0 C1 N Bounds Filter Length'), DecodeParms: 'DP[]', Functions: 'Fn[]' }],
     ICC: ['s', { ...F('N Range Filter Length'), Alternate: 'CS', DecodeParms: 'DP[]' }],
     DNA: ['d', { Subtype: 'v', Colorants: 'CS{}', Process: 'd', MixingHints: 'd' }],
-    OC: ['d', { ...F('Type Name Intent P'), OCGs: 'OC[]', Usage: 'Usage' }],
+    OC: ['d', { ...F('Type Name Intent P'), OCGs: 'OC[]', Usage: 'Usage', VE: 've' }],   // VE : expression de visibilité d'un OCMD (sans elle, le contenu deviendrait visible)
     // règles d'affichage d'un calque (impression, écran, export, zoom) : valeurs directes seulement ; ni CreatorInfo, ni Language, ni User, ni PageElement
     Usage: ['d', { Print: 'UsageP', View: 'UsageV', Export: 'UsageE', Zoom: 'UsageZ' }],
     UsageP: ['d', F('Subtype PrintState')], UsageV: ['d', F('ViewState')], UsageE: ['d', F('ExportState')], UsageZ: ['d', F('min max')],
@@ -240,8 +240,22 @@
       }
       return true;
     };
+    // expression de visibilité : [/And|/Or|/Not opérande…], opérande : calque (OCG) ou expression imbriquée
+    const ve = (v, p = 0) => {
+      const x = resoudre(v);
+      if (p > 8 || !(x instanceof PDFArray) || x.size() < 2 || (o.interdits && o.interdits.has(x))) return false;
+      if (v instanceof PDFRef) noter(x, 'coll');
+      const [op, ...args] = x.asArray();
+      if (!(op instanceof PDFName) || !['And', 'Or', 'Not'].includes(nom(op)) || (nom(op) === 'Not' && args.length !== 1)) return false;
+      return args.every(e => {
+        const y = resoudre(e);
+        if (y instanceof PDFArray) return ve(e, p + 1);
+        return e instanceof PDFRef && y instanceof PDFDict && String(y.get(PDFName.of('Type'))) === '/OCG' && objet(e, 'OC');
+      });
+    };
     const garder = (v, s) => {
       if (s === '-') return true;
+      if (s === 've') return ve(v);
       if (s === 'v') return feuille(v);
       if (s === 'd') return feuilleDict(v);
       if (s === 'dst') return dst(v);
@@ -359,7 +373,10 @@
     const lu = marcheur(ctx, { muter: false, pages, sur: annotsDe(ctx, retirees.map(([r]) => r)), atteints: S });   // ce que le schéma atteint depuis les pages retirées
     for (const [r] of retirees) lu.atteindre(r, 'Page');
     const imageOuForme = x => x instanceof PDFLib.PDFStream && ['/Image', '/Form'].includes(String(x.dict.get(PDFName.of('Subtype'))));
-    const interdits = new Set([...racinesRetirees(ctx, retirees), ...[...R].filter(x => !S.has(x) || imageOuForme(x))].filter(x => !d0.has(x)));
+    // un calque (OCG, OCMD) n'est pas un contenu de page : objet du document, partagé, que le schéma réduit à un nom et à des règles
+    // d'affichage. L'interdire retirerait la condition d'un contenu gardé, qui deviendrait visible.
+    const calque = x => x instanceof PDFLib.PDFDict && ['/OCG', '/OCMD'].includes(String(x.get(PDFName.of('Type'))));
+    const interdits = new Set([...racinesRetirees(ctx, retirees), ...[...R].filter(x => !S.has(x) || imageOuForme(x))].filter(x => !d0.has(x) && !calque(x)));
     const m = marcheur(ctx, { muter: true, pages, sur: annotsDe(ctx, refs), interdits });
     for (const r of refs) m.atteindre(r, 'Page');
     return new Set([...m.vus].filter(([, t]) => t === 'OC').map(([x]) => x));

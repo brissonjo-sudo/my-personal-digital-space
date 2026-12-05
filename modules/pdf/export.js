@@ -191,12 +191,14 @@
       }
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
       const gardees = miennes.map(p => p.index);
-      MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees);   // formulaire rempli puis aplati
+      const signees = MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees) || [];   // formulaire rempli puis aplati
       const calquesUtilises = isoler(lecteur, gardees, caviarde, avis, src.nom, perdus);
       const cat = lecteur.catalog;
       let info = {}; try { info = (await src.doc.getMetadata()).info || {}; } catch { /* source sans PDF.js : pas d'avis */ }
       if (info.EncryptFilterName) avisSource.add('La protection du fichier (mot de passe propriétaire, restrictions d\'usage) n\'est pas conservée.');
-      if (info.IsSignaturesPresent) avisSource.add('Le document porte une signature électronique : elle ne sera plus valide dans le fichier exporté.');
+      // signature : avis dès que PDF.js la signale (/SigFlags) ou qu'un champ signé est retiré (même sans /SigFlags)
+      if (signees.length) avisSource.add('« ' + src.nom + ' » porte une signature électronique : elle ne sera plus valide, et son cadre visible (' + signees.map(n => '« ' + n + ' »').join(', ') + ') est retiré du fichier exporté.');
+      else if (info.IsSignaturesPresent) avisSource.add('Le document porte une signature électronique : elle ne sera plus valide dans le fichier exporté.');
       if (cat.has(PDFName.of('Outlines'))) perdus.add('les signets');
       if (cat.has(PDFName.of('StructTreeRoot'))) perdus.add("le balisage d'accessibilité");
       const noms = cat.lookup(PDFName.of('Names'));
@@ -216,6 +218,7 @@
       const oc = cat.lookup(PDFName.of('OCProperties')), refs = (dic, cle) => { const a = dic instanceof PDFDict && dic.lookup(PDFName.of(cle)); return a instanceof PDFArray ? a.asArray() : []; };
       if (oc instanceof PDFDict) {
         const conf = oc.lookup(PDFName.of('D')), off = refs(conf, 'OFF'), on = refs(conf, 'ON'), base = conf instanceof PDFDict && String(conf.lookup(PDFName.of('BaseState')));
+        const avant = calques.length;
         for (const r of refs(oc, 'OCGs').filter(x => calquesUtilises.has(lecteur.context.lookup(x)) && copieur.traversedObjects.has(x))) {
           const n = copieur.traversedObjects.get(r);
           calques.push(n);
@@ -227,6 +230,9 @@
           const og = d instanceof PDFDict ? refs(d, 'OCGs').filter(r => calquesUtilises.has(lecteur.context.lookup(r)) && copieur.traversedObjects.has(r)).map(r => copieur.traversedObjects.get(r)) : [];
           if (ev instanceof PDFName && og.length) calquesAS.push(sortie.context.obj({ Event: ev, Category: cat instanceof PDFArray ? cat.asArray().filter(x => x instanceof PDFName) : [], OCGs: og }));
         }
+        // l'organisation des calques (panneau du lecteur) n'est pas recopiée : avis, si des calques gardés en avaient une
+        const organise = (conf instanceof PDFDict && ['Order', 'RBGroups', 'Locked'].some(k => refs(conf, k).length)) || refs(oc, 'Configs').length;
+        if (calques.length > avant && organise) perdus.add('l\'organisation des calques (ordre, groupes exclusifs, verrous, configurations alternatives)');
       }
     }
     for (const [k, p] of pages.entries()) {

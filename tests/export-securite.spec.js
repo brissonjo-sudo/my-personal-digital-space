@@ -722,3 +722,77 @@ test('B4 (calques) : règles d\'affichage conservées, filtrées (/Usage Print, 
     expect([m, r[m].rendu]).toEqual([m, r.rendu.source]);
   }
 });
+
+test('B4 (calques) : contenu masqué par une expression /VE (OCMD), simple, imbriquée ou sur un calque partagé avec la page retirée : reste masqué', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const cas of ['simple', 'imbriquee', 'partage', 'partageOCGs', 'partageImage', 'temoinVisible']) {
+      const { d, ctx, N, S, police, p1, p2 } = await V.base();
+      const a = ctx.register(ctx.obj({ Type: 'OCG', Name: S('A') })), b = ctx.register(ctx.obj({ Type: 'OCG', Name: S('B') }));
+      const ve = { simple: ['Not', a], imbriquee: ['And', b, ['Not', a]], partage: ['Not', a], temoinVisible: ['Or', a, b] }[cas];
+      const ocmd = ctx.register(ctx.obj(cas === 'partageOCGs' ? { Type: 'OCMD', OCGs: [a], P: 'AllOff' } : { Type: 'OCMD', VE: ve || ['Not', a] }));
+      // partageImage : image noire soumise à l'OCMD par sa clé /OC
+      const img = ctx.register(ctx.flateStream(new Uint8Array(64), { Type: 'XObject', Subtype: 'Image', Width: 8, Height: 8, ColorSpace: 'DeviceGray', BitsPerComponent: 8, OC: ocmd }));
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Properties: { M0: ocmd }, XObject: { Im0: img } }));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET ' + (cas === 'partageImage' ? 'q 100 0 0 60 50 50 cm /Im0 Do Q' : '/OC /M0 BDC 0 0 0 rg 50 50 100 60 re f EMC'))));
+      if (cas.startsWith('partage')) {   // la page retirée utilise le même calque directement
+        p2.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Properties: { P0: a } }));
+        p2.node.set(N('Contents'), ctx.register(ctx.flateStream('/OC /P0 BDC 0 0 0 rg 0 0 10 10 re f EMC BT /F1 12 Tf 10 150 Td (PAGE2) Tj ET')));
+      }
+      d.catalog.set(N('OCProperties'), ctx.obj({ OCGs: [a, b], D: { BaseState: 'ON' } }));
+      const src = await V.source(d), pt = [[100, 120]];   // dans le rectangle soumis au calque
+      const cav = await V.exp([V.p(src, 0), V.p(src, 1, [V.zone])]), ext = await V.exp([V.p(src, 0)]);
+      out[cas] = { erreurs: [cav.erreur, ext.erreur], source: (await V.pixels(src.brut, 1, pt))[0][0],
+        cav: cav.o && (await V.pixels(cav.o, 1, pt))[0][0], ext: ext.o && (await V.pixels(ext.o, 1, pt))[0][0] };
+    }
+    return out;
+  });
+  for (const cas of ['simple', 'imbriquee', 'partage', 'partageOCGs', 'partageImage']) expect([cas, r[cas]]).toEqual([cas, { erreurs: [undefined, undefined], source: 255, cav: 255, ext: 255 }]);
+  expect(r.temoinVisible).toEqual({ erreurs: [undefined, undefined], source: 0, cav: 0, ext: 0 });   // témoin : une expression vraie reste visible
+});
+
+test('B5 : champ signé sans /SigFlags dans le formulaire : avis qui nomme la signature et dit que son cadre visible est retiré', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const flags of [false, true]) {
+      const { d, ctx, N, S, p1 } = await V.base();
+      const sig = ctx.register(ctx.obj({ Type: 'Sig', Filter: 'Adobe.PPKLite', Contents: PDFLib.PDFHexString.fromText('x'), ByteRange: [0, 1, 2, 1] }));
+      const ap = ctx.register(ctx.flateStream('0 0 0 rg 0 0 100 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 40] }));
+      const w = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: S('Signature1'), V: sig, Rect: [20, 20, 120, 60], P: p1.ref, F: 4, AP: { N: ap } }));
+      p1.node.set(N('Annots'), ctx.obj([w]));
+      d.catalog.set(N('AcroForm'), ctx.obj(flags ? { Fields: [w], SigFlags: 3 } : { Fields: [w] }));
+      const src = await V.source(d), e = await V.exp([V.p(src, 0), V.p(src, 1)]), ext = await V.exp([V.p(src, 1)]);
+      out[flags] = { erreur: e.erreur, avis: e.avis.join(' | '), avisExt: ext.avis.join(' | ') };
+    }
+    return out;
+  });
+  for (const k of ['false', 'true']) {
+    expect(r[k].erreur).toBeUndefined();
+    expect(r[k].avis).toContain('signature électronique');
+    expect(r[k].avis).toContain('« Signature1 »');
+    expect(r[k].avis).toContain('cadre visible');
+  }
+  expect(r.false.avisExt).not.toContain('signature');   // page de la signature retirée, sans /SigFlags : rien à signaler
+  expect(r.true.avisExt).toContain('ne sera plus valide');   // /SigFlags : avis général, sans cadre retiré
+  expect(r.true.avisExt).not.toContain('cadre visible');
+});
+
+test('B4 (calques) : l\'organisation des calques gardés (/Order, /RBGroups, /Configs) n\'est pas recopiée : avis ; sans organisation, aucun avis', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const cas of ['ordre', 'groupes', 'configs', 'aucune', 'calqueRetire']) {
+      const { d, ctx, N, S, police, p1, p2 } = await V.base();
+      const a = ctx.register(ctx.obj({ Type: 'OCG', Name: S('A') })), b = ctx.register(ctx.obj({ Type: 'OCG', Name: S('B') }));
+      const sur = cas === 'calqueRetire' ? p2 : p1;   // le calque n'est utilisé que par la page retirée
+      sur.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, Properties: { OC0: a } }));
+      sur.node.set(N('Contents'), ctx.register(ctx.flateStream('/OC /OC0 BDC 0 0 0 rg 50 50 20 20 re f EMC BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET')));
+      const D = { BaseState: 'ON', ...(cas === 'ordre' || cas === 'calqueRetire' ? { Order: [a, b] } : {}), ...(cas === 'groupes' ? { RBGroups: [[a, b]] } : {}) };
+      d.catalog.set(N('OCProperties'), ctx.obj({ OCGs: [a, b], D, ...(cas === 'configs' ? { Configs: [{ Name: S('Impression'), OFF: [a] }] } : {}) }));
+      const src = await V.source(d), e = await V.exp([V.p(src, 0)]);
+      out[cas] = { erreur: e.erreur, organisation: e.avis.some(x => x.includes('organisation des calques')) };
+    }
+    return out;
+  });
+  expect(r).toEqual({ ordre: { erreur: undefined, organisation: true }, groupes: { erreur: undefined, organisation: true }, configs: { erreur: undefined, organisation: true },
+    aucune: { erreur: undefined, organisation: false }, calqueRetire: { erreur: undefined, organisation: false } });
+});
