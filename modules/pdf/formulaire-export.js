@@ -40,13 +40,15 @@
   // Tout formulaire est aplati, même sans saisie : sinon ses widgets seraient copiés sans AcroForm
   // (orphelins, encore modifiables dans certains lecteurs) et les valeurs déjà présentes perdues au texte.
   // gardees : indices (base 0) des pages qui restent dans le fichier ; seuls les champs qui y ont un widget sont contrôlés
-  function remplir(lecteur, src, valeurs, avis, avisFichier = avis, gardees) {
-    const { PDFName } = PDFLib;
-    if (!lecteur.catalog.has(PDFName.of('AcroForm'))) return;
+  // tramees : indices des pages converties en image. Renvoie { retires, images } : noms des champs signés dont le cadre
+  // est retiré (page gardée) ou dessiné dans l'image (page convertie).
+  function remplir(lecteur, src, valeurs, avis, avisFichier = avis, gardees, tramees = []) {
+    const { PDFName } = PDFLib, signees = { retires: [], images: [] };
+    if (!lecteur.catalog.has(PDFName.of('AcroForm'))) return signees;
     if (!valeurs.size) {   // sans saisie, un formulaire mal formé ne doit pas empêcher l'export du document
-      try { if (aplatir(lecteur.getForm(), src, avis, gardees)) avisFichier.push('Le formulaire de « ' + src.nom + ' » est figé dans le fichier exporté : ses champs n\'y sont plus modifiables.'); }
+      try { if (aplatir(lecteur.getForm(), src, avis, gardees, signees, tramees)) avisFichier.push('Le formulaire de « ' + src.nom + ' » est figé dans le fichier exporté : ses champs n\'y sont plus modifiables.'); }
       catch (err) { avis.push('Le formulaire de « ' + src.nom + ' » n\'a pas pu être figé (' + (err.message || err) + ') : ses champs sont copiés tels quels.'); }
-      return;
+      return signees;
     }
     const form = lecteur.getForm();
     if (form.hasXFA()) {    // formulaire XFA hybride : la partie XFA ne serait plus cohérente avec les valeurs
@@ -57,8 +59,9 @@
       try { appliquer(form, nom, v); }
       catch (err) { throw new Error('Champ « ' + nom + ' » de « ' + src.nom + ' » : ' + (err.message || err)); }
     }
-    try { aplatir(form, src, avis, gardees); }
+    try { aplatir(form, src, avis, gardees, signees, tramees); }
     catch (err) { throw new Error('Le formulaire de « ' + src.nom + ' » ne peut pas être aplati (' + (err.message || err) + ').'); }
+    return signees;
   }
   // Aplatit comme PDFForm.flatten du fork, dont il reprend la boucle (2.11.1, figée par SRI : les méthodes
   // internes ne changent pas sans changer l'empreinte), mais signale les champs dont un widget n'a pas pu
@@ -92,15 +95,25 @@
     }
   }
 
-  function aplatir(form, src, avis, gardees) {
+  // signees : { retires, images } reçoit le nom des champs signés dont un widget est sur une page gardée (cadre retiré)
+  // ou sur une page convertie en image, tramees (cadre dessiné dans l'image) ; export.js avertit
+  function aplatir(form, src, avis, gardees, signees, tramees = []) {
     const champs = form.getFields();
     if (!champs.length) return false;
-    const refs = gardees && new Set(gardees.map(i => form.doc.getPage(i).ref));
+    const refs = gardees && new Set(gardees.map(i => form.doc.getPage(i).ref)), images = new Set(tramees.map(i => form.doc.getPage(i).ref));
     for (const champ of champs) avertirWinAnsi(form, champ, src, avis, refs);
     form.updateFieldAppearances();
     const perdus = new Set();
+    const { PDFSignature, PDFName } = PDFLib;
     for (const champ of champs) {
-      for (const w of champ.acroField.getWidgets()) {
+      // signature signée : son apparence n'est pas aplatie (elle ne serait plus qu'une image, sans valeur) ; le champ est retiré, export.js avertit
+      const signe = champ instanceof PDFSignature && champ.acroField.dict.has(PDFName.of('V'));
+      if (signe && signees) {
+        const pagesW = champ.acroField.getWidgets().map(w => { try { return form.findWidgetPage(w).ref; } catch { return null; } }).filter(Boolean);
+        if (pagesW.some(r => !refs || refs.has(r))) signees.retires.push(champ.getName());
+        if (pagesW.some(r => images.has(r))) signees.images.push(champ.getName());
+      }
+      for (const w of signe ? [] : champ.acroField.getWidgets()) {
         try { form.flattenWidgetOntoPage(form.findWidgetPage(w), w, form.findWidgetAppearanceRef(champ, w)); }
         catch { if (montrait(form, champ, w)) perdus.add(champ.getName()); }
       }
