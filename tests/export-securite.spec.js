@@ -796,3 +796,56 @@ test('B4 (calques) : l\'organisation des calques gardés (/Order, /RBGroups, /Co
   expect(r).toEqual({ ordre: { erreur: undefined, organisation: true }, groupes: { erreur: undefined, organisation: true }, configs: { erreur: undefined, organisation: true },
     aucune: { erreur: undefined, organisation: false }, calqueRetire: { erreur: undefined, organisation: false } });
 });
+
+test('revue Copilot : chaîne indirecte privée de la page retirée visée par une clé typée ; espace de couleur partagé refusé une fois, refusé toujours', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    { // /ToUnicode d'une police gardée → chaîne indirecte du /PieceInfo de la page retirée
+      const { d, ctx, N, p1, p2 } = await V.base();
+      const ch = ctx.register(PDFLib.PDFString.of('S_CHAINE_PRIVEE'));
+      p2.node.set(N('PieceInfo'), ctx.obj({ App: { Private: ch } }));
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Courier', ToUnicode: ch })) } }));
+      out.chaine = V.sans(await V.deuxModes(await V.source(d), ['S_CHAINE_PRIVEE']));
+    }
+    for (const sorte of ['ICCBased', 'Indexed']) {   // deux images gardées partagent un espace dont le flux vient du /PieceInfo de la page retirée
+      const { d, ctx, N, police, p1, p2 } = await V.base();
+      // table /Indexed d'un octet (taille juste) : le marqueur est dans son dictionnaire
+      const prive = ctx.register(sorte === 'Indexed' ? ctx.flateStream('S', { Marque: PDFLib.PDFString.of('S_CS_PRIVE') }) : ctx.flateStream('S_CS_PRIVE'.padEnd(64, '.'), { N: 1 }));
+      p2.node.set(N('PieceInfo'), ctx.obj({ App: { Private: prive } }));
+      const cs = ctx.register(ctx.obj(sorte === 'Indexed' ? ['Indexed', 'DeviceGray', 0, prive] : ['ICCBased', prive]));
+      p1.node.set(N('Resources'), ctx.obj({ Font: { F1: police }, XObject: { A: V.image(ctx, 'IMG1', { ColorSpace: cs }), B: V.image(ctx, 'IMG2', { ColorSpace: cs }) } }));
+      p1.node.set(N('Contents'), ctx.register(ctx.flateStream('BT /F1 12 Tf 10 150 Td (VISIBLE) Tj ET q 10 0 0 10 0 0 cm /A Do Q q 10 0 0 10 20 0 cm /B Do Q')));
+      out[sorte] = V.sans(await V.deuxModes(await V.source(d), ['S_CS_PRIVE']));
+    }
+    return out;
+  });
+  for (const k of ['chaine', 'ICCBased', 'Indexed']) {
+    expect([k, r[k].source[k === 'chaine' ? 'S_CHAINE_PRIVEE' : 'S_CS_PRIVE'].length > 0]).toEqual([k, true]);   // témoin : le marqueur est dans la source
+    expect([k, r[k].cav.erreur, r[k].cav.restes, r[k].ext.erreur, r[k].ext.restes]).toEqual([k, undefined, [], undefined, []]);
+  }
+});
+
+test('revue Copilot : extraction d\'une page illisible à /Resources et /Font indirects : pas de refus à tort, avis ; clé privée des ressources toujours refusée', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const cas of ['indirectes', 'clePrivee']) {
+      const { d, ctx, N, S, police, p1 } = await V.base();
+      const res = ctx.obj({ Font: ctx.register(ctx.obj({ F1: police })), ProcSet: ctx.register(ctx.obj(['PDF', 'Text'])) });
+      p1.node.set(N('Resources'), ctx.register(res));
+      p1.node.set(N('Contents'), ctx.register(ctx.stream('xx', { Filter: 'FiltreInconnu' })));
+      const src = await V.source(d), e = await V.exp([V.p(src, 0)]);
+      let ecarts = null;
+      if (cas === 'clePrivee' && e.o) {   // contrôle direct : une clé hors schéma dans des ressources gardées entières compte comme écart
+        const dc = await PDFLib.PDFDocument.load(e.o), rr = dc.getPage(0).node.Resources();
+        rr.set(N('Xyz'), dc.context.register(PDFLib.PDFString.of('S')));
+        ecarts = MPDS.pdfRessources.controler(dc.context, dc.getPages()).autres;
+      }
+      out[cas] = { erreur: e.erreur, avis: e.avis.join(' '), ecarts };
+    }
+    return out;
+  });
+  expect(r.indirectes.erreur).toBeUndefined();
+  expect(r.indirectes.avis).toContain('ne peut pas être lu');
+  expect(r.clePrivee.erreur).toBeUndefined();
+  expect(r.clePrivee.ecarts).toBeGreaterThan(0);
+});

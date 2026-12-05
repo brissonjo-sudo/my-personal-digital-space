@@ -220,9 +220,15 @@
     const objet = (v, t, tag) => {
       if (!(v instanceof PDFRef || conteneur(v))) return true;
       const x = resoudre(v);
+      if (x && o.interdits && o.interdits.has(x)) return false;   // avant les valeurs simples : une chaîne indirecte privée de la page retirée
       if (!conteneur(x)) { if (x) noter(x, 'v'); return true; }   // nombre, chaîne, référence pendante
-      if (o.interdits && o.interdits.has(x)) return false;
-      if (t === 'CS') { if (!vus.has(x)) { noter(x, 'CS'); return couleur(x); } return true; }
+      if (t === 'CS') {   // un espace refusé le reste : sa 2e référence ne le fait pas accepter
+        if (vus.has(x)) return vus.get(x) === 'CS';
+        noter(x, 'CS');
+        const ok = couleur(x);
+        if (!ok) vus.set(x, 'CS refusé');
+        return ok;
+      }
       const g = genre(t, x);
       if (!g) return false;
       const [k, cles] = SCHEMA[g];
@@ -413,6 +419,16 @@
       catch (err) { if (cx.souple && err instanceof Illisible) tout = true; else throw err; }
     };
     flux.forEach(lire);
+    // contrôle : le dictionnaire de ressources et ses catégories, indirects quand un contenu illisible les a gardés entiers, sont atteints
+    // (leurs entrées restent contrôlées une à une) ; une clé hors schéma compte comme écart
+    if (cx.atteints && res instanceof PDFDict) {
+      cx.atteints.add(res);
+      for (const [k, v] of res.entries()) {
+        const sd = v instanceof PDFRef ? ctx.lookup(v) : v;
+        if (!SOUS.includes(nom(k)) && nom(k) !== 'ProcSet') cx.ecarts.n++;
+        else if (sd instanceof PDFDict || sd instanceof PDFArray) cx.atteints.add(sd);
+      }
+    }
     // Parcours générique depuis une entrée retenue : tout dictionnaire, flux ou tableau atteint ; pages, arbre et catalogue exclus
     const traiter = (o, d) => {   // porteur de /Resources ? (vrai s'il a les siennes : on ne descend pas dans ses /Resources)
       const p = porteur(o, d), propre = p && d.has(RES);
