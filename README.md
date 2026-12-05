@@ -15,7 +15,7 @@ Une boîte à outils numérique personnelle — **100 % locale, sans installatio
 | 📑 **PDF** : annoter (surligneur, texte, dessin, gomme, annuler/rétablir), figé dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : signer (dessin ou image au fond retiré ; enregistrable sur l'appareil, chiffrée par une phrase secrète) et tamponner (10 tampons), figés dans la page à l'export | ✅ disponible |
 | 📑 **PDF** : caviarder (zones tracées à la main, posées par recherche d'un mot ou sur les données personnelles repérées : e-mail, téléphone, NIR, IBAN, plaque ; la page caviardée devient une image : le texte masqué n'existe plus dans le fichier) | ✅ disponible |
-| 📑 **PDF** : compresser (sans perte, contenu inchangé hors liens refusés ; ou pages en image, pour les scans), poids avant / après affichés | ✅ disponible |
+| 📑 **PDF** : compresser (sans perte, contenu inchangé hors liens refusés ; le reste du contenu actif est conservé ; ou pages en image, pour les scans), poids avant / après affichés | ✅ disponible |
 | 📑 **PDF** : remplir les formulaires (AcroForm : texte, cases, boutons radio, listes), aplatis à l'export ; PDF chiffrés sans mot de passe d'ouverture pris en charge (testé sur fichiers générés, pas encore sur de vrais Cerfa) | ✅ disponible |
 | 📑 → 📝 **Passerelle** : « Convertir en Markdown » envoie le PDF tel qu'affiché (pages, annotations, formulaire) au module Convertir, en mémoire | ✅ disponible |
 | 🔤 **Texte** : compter, nettoyer une copie de PDF, changer la casse, trier et dédoublonner des lignes, rechercher et remplacer (expressions régulières comprises), comparer deux versions mot à mot | ✅ disponible |

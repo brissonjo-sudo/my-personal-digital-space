@@ -21,35 +21,54 @@
       && modele.liste.every((p, k) => p.source === s && p.index === k && !p.rotation && !p.annots.length);
   }
 
-  // Liens /URI de tout le document (annotations /A et /PA, signets, ouverture, /Next…), où qu'ils soient : une action dont
-  // l'adresse n'est ni web (http, https) ni courriel (mailto) perd son adresse, et la clé ou l'entrée qui la désigne est retirée
-  // (dans un tableau, l'entrée reste, vidée, pour ne pas décaler un arbre de noms). Une adresse acceptée n'est pas réécrite :
-  // sans perte. Renvoie le nombre d'actions refusées.
-  function filtrerLiens(ctx) {
-    const { PDFDict, PDFArray, PDFStream, PDFRef, PDFName, PDFString, PDFHexString } = PDFLib;
-    const S = PDFName.of('S'), URI = PDFName.of('URI'), vus = new Set(), verdicts = new Map();
-    const action = v => { const x = v instanceof PDFRef ? ctx.lookup(v) : v; return x instanceof PDFDict && String(x.get(S)) === '/URI' ? x : null; };
-    const sure = a => {   // vrai : action gardée
-      if (!verdicts.has(a)) {
-        const u = a.lookup(URI), t = u instanceof PDFString || u instanceof PDFHexString ? u.decodeText() : null;
-        const ok = !!(t && MPDS.pdfLecture.adresse(t));
-        if (!ok) a.delete(URI);   // même orpheline, l'action ne garde pas l'adresse refusée
-        verdicts.set(a, ok);
-      }
-      return verdicts.get(a);
-    };
-    const visiter = x => {
+  // Parcourt toutes les valeurs directes, même sous une action, et chaque objet indirect une seule fois.
+  // Les références sont relevées par l'appelant ; leur cible est déjà dans les racines du contexte.
+  function parcourir(ctx, visiter) {
+    const { PDFDict, PDFArray, PDFStream } = PDFLib;
+    const pile = ctx.enumerateIndirectObjects().map(([, o]) => o), vus = new Set();
+    while (pile.length) {
+      let x = pile.pop();
       if (x instanceof PDFStream) x = x.dict;
-      if (!(x instanceof PDFDict || x instanceof PDFArray) || vus.has(x)) return;
+      if (!(x instanceof PDFDict || x instanceof PDFArray) || vus.has(x)) continue;
       vus.add(x);
       if (x instanceof PDFDict) {
-        for (const [k, v] of x.entries()) { const a = action(v); if (a && !sure(a)) x.delete(k); else if (!(v instanceof PDFRef)) visiter(v); }
+        for (const [k, v] of x.entries()) { pile.push(v); visiter(x, k, v); }
       } else {
-        x.asArray().forEach(v => { const a = action(v); if (a) sure(a); else if (!(v instanceof PDFRef)) visiter(v); });
+        for (let i = 0; i < x.size(); i++) { const v = x.get(i); pile.push(v); visiter(x, i, v); }
       }
+    }
+  }
+
+  // Retire les actions /URI refusées sans modifier les adresses acceptées, même dans une chaîne /Next.
+  // Une entrée de tableau est remplacée par null pour ne pas déplacer les autres positions.
+  function filtrerLiens(ctx) {
+    const { PDFDict, PDFRef, PDFName, PDFString, PDFHexString, PDFNull } = PDFLib;
+    const S = PDFName.of('S'), URI = PDFName.of('URI'), examines = new Set(), actions = new Set(), aNettoyer = new Set();
+    const resoudre = v => v instanceof PDFRef ? ctx.lookup(v) : v;
+    const verifier = a => {
+      if (!(a instanceof PDFDict) || examines.has(a) || String(a.lookup(S)) !== '/URI') return;
+      examines.add(a);
+      const ref = a.get(URI), u = resoudre(ref);
+      if ((u instanceof PDFString || u instanceof PDFHexString) && MPDS.pdfLecture.adresse(u.decodeText())) return;
+      actions.add(a);
+      if (ref instanceof PDFRef && (u instanceof PDFString || u instanceof PDFHexString)) aNettoyer.add(ref);
+      a.delete(URI);
     };
-    for (const [, o] of ctx.enumerateIndirectObjects()) { const a = action(o); if (a) sure(a); visiter(o); }
-    return [...verdicts.values()].filter(ok => !ok).length;
+    for (const [, o] of ctx.enumerateIndirectObjects()) verifier(o);
+    parcourir(ctx, (_x, _k, v) => { if (!(v instanceof PDFRef)) verifier(v); });
+    if (!actions.size) return 0;
+    parcourir(ctx, (x, k, v) => {
+      if (!actions.has(resoudre(v))) return;
+      if (x instanceof PDFDict) x.delete(k);
+      else x.set(k, PDFNull);
+    });
+    if (aNettoyer.size) {
+      // Ne supprimer que les chaînes sans référence restante : elles peuvent aussi servir ailleurs.
+      parcourir(ctx, (_x, _k, v) => { if (v instanceof PDFRef) aNettoyer.delete(v); });
+      for (const v of Object.values(ctx.trailerInfo)) aNettoyer.delete(v);
+      for (const ref of aNettoyer) ctx.delete(ref);
+    }
+    return actions.size;
   }
 
   // source : { nom, doc (PDF.js), octets } → Uint8Array ; avis reçoit ce que la réécriture ne conserve pas

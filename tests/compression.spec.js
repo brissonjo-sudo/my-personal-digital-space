@@ -73,6 +73,7 @@ test('sans perte : flux brut compressé, rendu, signets, auteur et lien conserv�
   await expect(page.locator('#pdf-comp-etat')).toContainText('Fichier d\'origine : ');
   await expect(page.locator('#pdf-comp-sans-perte')).toContainText(/Sans perte : [\d,]+ Ko \(−\d+ %\)\. Contenu inchangé\./);
   await expect(page.locator('#pdf-comp-sans-perte')).toContainText('Liens web et courriel conservés tels quels.');
+  await expect(page.locator('#pdf-comp-sans-perte')).toContainText('Ce filtrage ne sécurise pas le PDF : scripts, actions de lancement et pièces jointes restent présents.');
   const r = await enregistrer(page, 'Enregistrer la version sans perte');
   expect(r.nom).toBe('scan brut (compressé).pdf');
   expect(r.octets.length).toBeLessThan(src.length * 0.6);
@@ -273,6 +274,43 @@ test('sans perte : liens /URI refusés retirés partout (annotation /A et /PA, s
   expect(r.urls).toEqual(['https://exemple.fr/garde', 'mailto:a@b.fr']);
   expect(r.signets).toEqual(['Signet:', 'Signet web:https://signet.example/']);   // le signet refusé reste, sans lien
   expect(r.ouverture).toBe(false);
+});
+
+test('sans perte : les chaînes d’actions et les chaînes indirectes partagées restent cohérentes après réouverture', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, PDFName, PDFString, PDFNull, StandardFonts } = PDFLib, n = k => PDFName.of(k);
+    const d = await PDFDocument.create(), ctx = d.context, p = d.addPage(), f = await d.embedFont(StandardFonts.Helvetica);
+    p.drawText('Document de test', { font: f });
+    const orpheline = ctx.register(PDFString.of('urn:example:adresse-temporaire'));
+    const partagee = ctx.register(PDFString.of('urn:example:valeur-partagee'));
+    d.catalog.set(n('Exemple'), partagee);
+    d.catalog.set(n('OpenAction'), ctx.obj({
+      S: 'GoTo', D: [p.ref, 'Fit'],
+      Next: [{ S: 'URI', URI: PDFString.of('HTTPS://example.org/'), Next: [
+        { S: 'URI', URI: orpheline },
+        { S: 'URI', URI: PDFString.of('https://example.net/') },
+        { S: 'URI', URI: partagee },
+        { S: 'URI' },
+      ] }],
+    }));
+    const octets = await d.save({ useObjectStreams: false });
+    const doc = await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise, avis = [];
+    const sortie = await MPDS.pdfOptimisation.optimiser({ nom: 'chaines.pdf', doc, octets }, avis);
+    const relu = await PDFDocument.load(sortie);
+    const a = relu.catalog.lookup(n('OpenAction')).lookup(n('Next')).lookup(0);
+    const suite = a.lookup(n('Next'));
+    const valeurs = Array.from({ length: suite.size() }, (_, i) => suite.get(i) === PDFNull ? null : suite.lookup(i).lookup(n('URI')).decodeText());
+    const texteIndirect = relu.context.enumerateIndirectObjects().map(([, o]) => o).filter(o => o instanceof PDFString).map(o => o.decodeText());
+    return {
+      avis, valeurs, origine: a.lookup(n('URI')).decodeText(), partage: relu.catalog.lookup(n('Exemple')).decodeText(), texteIndirect,
+    };
+  });
+  expect(r.avis).toEqual(['3 liens vers des adresses autres que web (http, https) ou courriel (mailto) retirés.']);
+  expect(r.origine).toBe('HTTPS://example.org/');
+  expect(r.valeurs).toEqual([null, 'https://example.net/', null, null]);
+  expect(r.texteIndirect).not.toContain('urn:example:adresse-temporaire');
+  expect(r.partage).toBe('urn:example:valeur-partagee');
 });
 
 test('Cerfa chiffré (mot de passe propriétaire) : relu, protection non conservée signalée', async ({ page }) => {
