@@ -191,14 +191,18 @@
       }
       const miennes = pages.filter(p => p.source === src && !trame(p));   // page caviardée : jamais copiée
       const gardees = miennes.map(p => p.index);
-      const signees = MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees) || [];   // formulaire rempli puis aplati
+      const tramees = pages.filter(p => p.source === src && trame(p)).map(p => p.index);
+      const signees = MPDS.pdfFormulaireExport.remplir(lecteur, src, valeurs.get(src), avis, avisFichier, gardees, tramees) || { retires: [], images: [] };   // formulaire rempli puis aplati
       const calquesUtilises = isoler(lecteur, gardees, caviarde, avis, src.nom, perdus);
       const cat = lecteur.catalog;
       let info = {}; try { info = (await src.doc.getMetadata()).info || {}; } catch { /* source sans PDF.js : pas d'avis */ }
       if (info.EncryptFilterName) avisSource.add('La protection du fichier (mot de passe propriétaire, restrictions d\'usage) n\'est pas conservée.');
-      // signature : avis dès que PDF.js la signale (/SigFlags) ou qu'un champ signé est retiré (même sans /SigFlags)
-      if (signees.length) avisSource.add('« ' + src.nom + ' » porte une signature électronique : elle ne sera plus valide, et son cadre visible (' + signees.map(n => '« ' + n + ' »').join(', ') + ') est retiré du fichier exporté.');
-      else if (info.IsSignaturesPresent) avisSource.add('Le document porte une signature électronique : elle ne sera plus valide dans le fichier exporté.');
+      // signature : avis dès que PDF.js la signale (/SigFlags) ou qu'un champ signé est sur une page exportée (même sans /SigFlags) ;
+      // page gardée : cadre retiré ; page convertie en image : PDF.js l'y dessine, il reste, sans valeur de signature
+      const liste = n => n.map(x => '« ' + x + ' »').join(', ');
+      if (signees.retires.length) avisSource.add('« ' + src.nom + ' » porte une signature électronique : elle ne sera plus valide, et son cadre visible (' + liste(signees.retires) + ') est retiré du fichier exporté.');
+      if (signees.images.length) avisSource.add('« ' + src.nom + ' » porte une signature électronique : elle ne sera plus valide ; sur une page convertie en image, son cadre (' + liste(signees.images) + ') n\'est pas retiré : il fait partie de l\'image, sans valeur de signature.');
+      if (!signees.retires.length && !signees.images.length && info.IsSignaturesPresent) avisSource.add('Le document porte une signature électronique : elle ne sera plus valide dans le fichier exporté.');
       if (cat.has(PDFName.of('Outlines'))) perdus.add('les signets');
       if (cat.has(PDFName.of('StructTreeRoot'))) perdus.add("le balisage d'accessibilité");
       const noms = cat.lookup(PDFName.of('Names'));

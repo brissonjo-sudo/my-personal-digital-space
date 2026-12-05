@@ -849,3 +849,34 @@ test('revue Copilot : extraction d\'une page illisible à /Resources et /Font in
   expect(r.clePrivee.erreur).toBeUndefined();
   expect(r.clePrivee.ecarts).toBeGreaterThan(0);
 });
+
+test('revue Copilot (D) : champ signé sur une page convertie en image (caviardage partiel ou « pages en image »), sans /SigFlags : avis, le cadre reste dans l\'image', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const out = {};
+    for (const cas of ['caviardagePartiel', 'pagesEnImage', 'pageRetiree']) {
+      const { d, ctx, N, S, p1 } = await V.base();
+      const sig = ctx.register(ctx.obj({ Type: 'Sig', Filter: 'Adobe.PPKLite', Contents: PDFLib.PDFHexString.fromText('x'), ByteRange: [0, 1, 2, 1] }));
+      const ap = ctx.register(ctx.flateStream('0 0 0 rg 0 0 100 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 100, 40] }));
+      const w = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: S('Signature1'), V: sig, Rect: [20, 20, 120, 60], P: p1.ref, F: 4, AP: { N: ap } }));
+      p1.node.set(N('Annots'), ctx.obj([w]));
+      d.catalog.set(N('AcroForm'), ctx.obj({ Fields: [w] }));
+      const src = await V.source(d), petite = { type: 'caviar', x: 150, y: 150, w: 20, h: 20 }, avis = [];
+      let o, erreur;
+      try {
+        if (cas === 'caviardagePartiel') o = await MPDS.pdfExport.construire([V.p(src, 0, [petite]), V.p(src, 1)], avis, avis, []);
+        if (cas === 'pagesEnImage') o = await MPDS.pdfExport.construire([V.p(src, 0), V.p(src, 1)], avis, avis, [], { trame: { dpi: 72, qualite: 0.8 } });
+        if (cas === 'pageRetiree') o = await MPDS.pdfExport.construire([V.p(src, 1, [petite])], avis, avis, []);   // la page signée n'est pas exportée
+      } catch (e) { erreur = e.message; }
+      out[cas] = { erreur, avis: avis.join(' | '), pixel: o && (await V.pixels(o, 1, [[70, 160]]))[0][0] };
+    }
+    return out;
+  });
+  for (const cas of ['caviardagePartiel', 'pagesEnImage']) {
+    expect([cas, r[cas].erreur]).toEqual([cas, undefined]);
+    expect(r[cas].avis).toContain('convertie en image, son cadre (« Signature1 ») n\'est pas retiré');
+    expect(r[cas].avis).not.toContain('est retiré du fichier exporté');
+    expect([cas, r[cas].pixel < 60]).toEqual([cas, true]);   // le cadre noir est bien dans l'image : l'avis dit vrai
+  }
+  expect(r.pageRetiree.erreur).toBeUndefined();
+  expect(r.pageRetiree.avis).not.toContain('signature');   // page signée non exportée : rien à signaler
+});
