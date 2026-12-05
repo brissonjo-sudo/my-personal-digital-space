@@ -68,13 +68,25 @@
       });
       if (restes.length < a.size()) page.set(PDFName.of('Annots'), ctx.obj(restes));
     }
-    const actif = d => {   // page ou annotation
-      const A = PDFName.of('A'), a = d.lookup(A);
+    // Lien web d'une action /URI : http, https ou mailto seulement (MPDS.pdfLecture.adresse, comme les liens affichés), réécrit
+    // sous la forme validée (un lecteur PDF ne lit pas forcément l'adresse comme le navigateur) ; sinon null
+    const lienSur = a => {
+      const u = a.lookup(PDFName.of('URI')), texte = u instanceof PDFLib.PDFString || u instanceof PDFLib.PDFHexString ? u.decodeText() : null;
+      return texte && MPDS.pdfLecture.adresse(texte);
+    };
+    const actif = d => {   // page ou annotation ; /PA : action de l'URL d'un lien (schéma : comme /A)
       if (d.has(PDFName.of('AA'))) { d.delete(PDFName.of('AA')); perdus.add('les actions et scripts'); }
-      if (!d.has(A)) return;
-      if (a instanceof PDFDict && ACTIONS_SURES.includes(String(a.get(PDFName.of('S'))))) {
+      for (const A of [PDFName.of('A'), PDFName.of('PA')]) {
+        const a = d.lookup(A);
+        if (!d.has(A)) continue;
+        if (!(a instanceof PDFDict && ACTIONS_SURES.includes(String(a.get(PDFName.of('S')))))) { d.delete(A); perdus.add('les actions et scripts'); continue; }
         if (a.has(PDFName.of('Next'))) { a.delete(PDFName.of('Next')); perdus.add('les actions et scripts'); }
-      } else { d.delete(A); perdus.add('les actions et scripts'); }
+        if (String(a.get(PDFName.of('S'))) !== '/URI') continue;
+        const url = lienSur(a);
+        // en hexadécimal : PDFString.of n'échappe ni « ( » ni « ) » ni « \\ », qu'une adresse validée peut contenir ; href est en ASCII
+        if (url) a.set(PDFName.of('URI'), PDFLib.PDFHexString.of([...url].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')));
+        else { d.delete(A); perdus.add('les liens vers des adresses autres que web (http, https) ou courriel (mailto)'); }
+      }
     };
     // annotations des pages gardées (références)
     const sur = new Set();
