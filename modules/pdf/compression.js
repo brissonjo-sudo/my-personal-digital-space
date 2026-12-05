@@ -82,7 +82,7 @@
         } else {
           const avis = [], o = await MPDS.pdfOptimisation.optimiser(source, avis);
           if (mon !== jeton) return;
-          if (o.length < base) ligne('pdf-comp-sans-perte', 'Sans perte : ' + poids(o.length) + ' (' + gain(base, o.length) + '). Contenu inchangé. Les liens d\'origine sont conservés sans filtrage.' + liste(avis), o, version, suffixe, 'Enregistrer la version sans perte');
+          if (o.length < base) ligne('pdf-comp-sans-perte', 'Sans perte : ' + poids(o.length) + ' (' + gain(base, o.length) + '). Contenu inchangé. Liens web et courriel conservés tels quels. Ce filtrage ne sécurise pas le PDF : scripts, actions de lancement et pièces jointes restent présents.' + liste(avis), o, version, suffixe, 'Enregistrer la version sans perte');
           else ligne('pdf-comp-sans-perte', 'Sans perte : aucun gain, le fichier est déjà optimisé.');
         }
         // Pages en image : tirées du fichier ouvert, ou de l'export normal (sinon les valeurs saisies seraient perdues)
