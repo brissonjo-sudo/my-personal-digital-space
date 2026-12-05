@@ -72,7 +72,7 @@ test('sans perte : flux brut compressé, rendu, signets, auteur et lien conserv�
   await calculer(page);
   await expect(page.locator('#pdf-comp-etat')).toContainText('Fichier d\'origine : ');
   await expect(page.locator('#pdf-comp-sans-perte')).toContainText(/Sans perte : [\d,]+ Ko \(−\d+ %\)\. Contenu inchangé\./);
-  await expect(page.locator('#pdf-comp-sans-perte')).toContainText("Les liens d'origine sont conservés sans filtrage.");
+  await expect(page.locator('#pdf-comp-sans-perte')).toContainText('Liens web et courriel conservés tels quels.');
   const r = await enregistrer(page, 'Enregistrer la version sans perte');
   expect(r.nom).toBe('scan brut (compressé).pdf');
   expect(r.octets.length).toBeLessThan(src.length * 0.6);
@@ -224,6 +224,55 @@ test('formulaire rempli dans l\'application : la valeur saisie figure sur la pag
     return n;
   }, [...r.octets]);
   expect(sombres).toBeGreaterThan(200);
+});
+
+test('sans perte : liens /URI refusés retirés partout (annotation /A et /PA, signet, ouverture, /Next, orpheline), liens web et courriel gardés tels quels', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
+    const { PDFDocument, PDFName, PDFString, PDFHexString, StandardFonts } = PDFLib, N = k => PDFName.of(k), S = s => PDFString.of(s);
+    const d = await PDFDocument.create(), ctx = d.context, f = await d.embedFont(StandardFonts.Helvetica), p = d.addPage([595, 842]);
+    p.drawText('Liens', { x: 72, y: 760, size: 18, font: f });
+    const uri = u => ({ S: 'URI', URI: S(u) }), lien = (cle, a) => ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [72, 700, 100, 720], [cle]: a }));
+    const partagee = ctx.register(ctx.obj(uri('file:///S_SP_PARTAGEE')));
+    p.node.set(N('Annots'), ctx.obj([
+      lien('A', uri('javascript:S_SP_JS')), lien('PA', uri('JaVaScRiPt:S_SP_PA')), lien('A', partagee), lien('A', partagee),
+      lien('A', { S: 'URI', URI: PDFHexString.fromText('data:text/html,S_SP_HEX') }),
+      lien('A', { S: 'GoTo', D: [p.ref, 'Fit'], Next: [uri('smb://S_SP_NEXT/x')] }),
+      lien('A', uri('HTTPS://Exemple.FR/garde')), lien('A', uri('mailto:a@b.fr')),
+    ]));
+    const sig = ctx.register(ctx.obj({ Title: S('Signet'), A: uri('file:///S_SP_SIGNET') }));
+    const sig2 = ctx.register(ctx.obj({ Title: S('Signet web'), A: uri('https://signet.example/') }));
+    const outl = ctx.register(ctx.obj({ Type: 'Outlines', First: sig, Last: sig2, Count: 2 }));
+    ctx.lookup(sig).set(N('Parent'), outl); ctx.lookup(sig).set(N('Next'), sig2);
+    ctx.lookup(sig2).set(N('Parent'), outl); ctx.lookup(sig2).set(N('Prev'), sig);
+    d.catalog.set(N('Outlines'), outl);
+    d.catalog.set(N('OpenAction'), ctx.obj(uri(' javascript:S_SP_OUVERTURE')));
+    ctx.register(ctx.obj(uri('javascript:S_SP_ORPHELINE')));
+    const octets = await d.save({ useObjectStreams: false }), doc = await (await MPDS.pdfjs.ouvrir(octets.slice().buffer)).promise, avis = [];
+    const sortie = await MPDS.pdfOptimisation.optimiser({ nom: 'liens.pdf', doc, octets: octets.slice().buffer }, avis);
+    // adresses restantes, lues objet par objet (directs compris), et marqueurs dans tout le texte du fichier
+    const dc = await PDFDocument.load(sortie), adresses = [], textes = [];
+    const voir = x => {
+      if (x instanceof PDFLib.PDFRawStream) { try { textes.push(new TextDecoder('latin1').decode(PDFLib.decodePDFRawStream(x).decode())); } catch { /* flux illisible */ } voir(x.dict); }
+      else if (x instanceof PDFLib.PDFDict) { const u = x.get(N('URI')); if (u && u.decodeText) adresses.push(u.decodeText()); x.entries().forEach(([k, v]) => { textes.push(String(k)); voir(v); }); }
+      else if (x instanceof PDFLib.PDFArray) x.asArray().forEach(voir);
+      else if (x && x.decodeText) textes.push(x.decodeText());
+    };
+    dc.context.enumerateIndirectObjects().forEach(([, x]) => voir(x));
+    const relu = await (await MPDS.pdfjs.ouvrir(sortie.slice().buffer)).promise;
+    const urls = (await (await relu.getPage(1)).getAnnotations()).map(a => a.url).filter(Boolean).sort();
+    const signets = (await relu.getOutline()).map(o => o.title + ':' + (o.url || ''));
+    const source = new TextDecoder('latin1').decode(octets);
+    return { avis, adresses: adresses.sort(), fuites: textes.join('\n').match(/S_SP_\w+/g), temoin: [...new Set(source.match(/S_SP_\w+/g))].sort(), urls, signets, ouverture: dc.catalog.has(N('OpenAction')) };
+  });
+  // témoin : chaque marqueur est en clair dans la source (S_SP_HEX, en UTF-16 hexadécimal, ne l'est pas : il est cherché après décodage)
+  expect(r.temoin).toEqual(['S_SP_JS', 'S_SP_NEXT', 'S_SP_ORPHELINE', 'S_SP_OUVERTURE', 'S_SP_PA', 'S_SP_PARTAGEE', 'S_SP_SIGNET']);
+  expect(r.fuites).toBeNull();
+  expect(r.adresses).toEqual(['HTTPS://Exemple.FR/garde', 'https://signet.example/', 'mailto:a@b.fr']);   // sans perte : tels quels
+  expect(r.avis).toEqual(['8 liens vers des adresses autres que web (http, https) ou courriel (mailto) retirés.']);
+  expect(r.urls).toEqual(['https://exemple.fr/garde', 'mailto:a@b.fr']);
+  expect(r.signets).toEqual(['Signet:', 'Signet web:https://signet.example/']);   // le signet refusé reste, sans lien
+  expect(r.ouverture).toBe(false);
 });
 
 test('Cerfa chiffré (mot de passe propriétaire) : relu, protection non conservée signalée', async ({ page }) => {
