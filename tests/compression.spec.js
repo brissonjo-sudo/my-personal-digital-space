@@ -39,14 +39,19 @@ const relire = (page, octets) => page.evaluate(async o => {
   return { pages, auteur: (await d.getMetadata()).info.Author || null };
 }, [...octets]);
 
-test('sans perte : flux brut compressé, texte, pixels, signets et auteur conservés', async ({ page }) => {
+test('sans perte : flux brut compressé, rendu, signets, auteur et lien conservés', async ({ page }) => {
   const src = await page.evaluate(async () => {
     await MPDS.chargerScript(MPDS.pdfExport.URL_LIB);
-    const { PDFDocument, PDFName, StandardFonts, pushGraphicsState, popGraphicsState, concatTransformationMatrix, drawObject } = PDFLib;
+    const { PDFDocument, PDFName, PDFString, StandardFonts, pushGraphicsState, popGraphicsState, concatTransformationMatrix, drawObject } = PDFLib;
     const d = await PDFDocument.create(), f = await d.embedFont(StandardFonts.Helvetica);
     d.setAuthor('Auteur Test');
     const p = d.addPage([595, 842]);
     p.drawText('Bonjour compression', { x: 72, y: 760, size: 18, font: f });
+    const lien = d.context.register(d.context.obj({
+      Type: 'Annot', Subtype: 'Link', Rect: [72, 740, 100, 755],
+      A: { S: 'URI', URI: PDFString.of('HTTPS://Exemple.FR/notice') },
+    }));
+    p.node.set(PDFName.of('Annots'), d.context.obj([lien]));
     // image en niveaux de gris SANS filtre (dégradé : très compressible), comme certains logiciels de numérisation
     const pix = new Uint8Array(300 * 300).map((_, i) => (i % 300) * 255 / 299);
     const ref = d.context.register(d.context.stream(pix, { Type: 'XObject', Subtype: 'Image', Width: 300, Height: 300, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }));
@@ -67,6 +72,7 @@ test('sans perte : flux brut compressé, texte, pixels, signets et auteur conser
   await calculer(page);
   await expect(page.locator('#pdf-comp-etat')).toContainText('Fichier d\'origine : ');
   await expect(page.locator('#pdf-comp-sans-perte')).toContainText(/Sans perte : [\d,]+ Ko \(−\d+ %\)\. Contenu inchangé\./);
+  await expect(page.locator('#pdf-comp-sans-perte')).toContainText("Les liens d'origine sont conservés sans filtrage.");
   const r = await enregistrer(page, 'Enregistrer la version sans perte');
   expect(r.nom).toBe('scan brut (compressé).pdf');
   expect(r.octets.length).toBeLessThan(src.length * 0.6);
@@ -76,10 +82,12 @@ test('sans perte : flux brut compressé, texte, pixels, signets et auteur conser
   expect(apres.auteur).toBe('Auteur Test');
   const structure = await page.evaluate(async o => {
     const d = await PDFLib.PDFDocument.load(new Uint8Array(o), { updateMetadata: false });
-    const im = d.getPage(0).node.Resources().lookup(PDFLib.PDFName.of('XObject')).lookup(PDFLib.PDFName.of('Im0'));
-    return { signets: d.catalog.has(PDFLib.PDFName.of('Outlines')), filtre: String(im.dict.get(PDFLib.PDFName.of('Filter'))) };
+    const n = k => PDFLib.PDFName.of(k), p = d.getPage(0).node;
+    const im = p.Resources().lookup(n('XObject')).lookup(n('Im0'));
+    const adresse = p.lookup(n('Annots')).lookup(0).lookup(n('A')).lookup(n('URI')).decodeText();
+    return { signets: d.catalog.has(n('Outlines')), filtre: String(im.dict.get(n('Filter'))), adresse };
   }, [...r.octets]);
-  expect(structure).toEqual({ signets: true, filtre: '/FlateDecode' });
+  expect(structure).toEqual({ signets: true, filtre: '/FlateDecode', adresse: 'HTTPS://Exemple.FR/notice' });
 });
 
 test('pages en image : scan nettement allégé, pages, cadres et rotation conservés, plus de texte', async ({ page }) => {

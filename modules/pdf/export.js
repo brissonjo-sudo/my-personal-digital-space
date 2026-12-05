@@ -53,6 +53,38 @@
   const ANNOTS_RETIREES = ['/FileAttachment', '/Sound', '/Movie', '/RichMedia', '/3D', '/Screen'];
   const CLES_JOINTES = ['FS', 'AF'];   // les autres clés de fichier ou de média sont retirées par le schéma (ressources.js)
   const ACTIONS_SURES = ['/GoTo', '/URI'];
+  const CLES_ACTIONS = ['A', 'PA'];
+  function lireAdresse(a) {
+    const { PDFName, PDFString, PDFHexString } = PDFLib;
+    const u = a.lookup(PDFName.of('URI'));
+    return u instanceof PDFString || u instanceof PDFHexString ? u.decodeText() : null;
+  }
+
+  // Contrôle sur les actions des pages et annotations du PDF reconstruit, même sans retrait de page.
+  // Vérifie la valeur effectivement copiée ; ne la réécrit pas et n'affiche pas l'adresse refusée.
+  function controlerLiens(sortie) {
+    const { PDFDict, PDFArray, PDFName } = PDFLib;
+    const S = PDFName.of('S'), Annots = PDFName.of('Annots'), cles = CLES_ACTIONS.map(k => PDFName.of(k));
+    const verifier = d => {
+      for (const cle of cles) {
+        const a = d.lookup(cle);
+        if (!(a instanceof PDFDict) || String(a.lookup(S)) !== '/URI') continue;
+        const texte = lireAdresse(a);
+        if (!texte || MPDS.pdfLecture.adresse(texte) !== texte) {
+          throw new Error('Un lien du PDF reconstruit ne respecte pas le filtre des adresses web ou courriel. Export refusé.');
+        }
+      }
+    };
+    for (const p of sortie.getPages()) {
+      verifier(p.node);
+      const annots = p.node.lookup(Annots);
+      if (annots instanceof PDFArray) for (const ref of annots.asArray()) {
+        const d = sortie.context.lookup(ref);
+        if (d instanceof PDFDict) verifier(d);
+      }
+    }
+  }
+
   function isoler(lecteur, gardees, caviarde, avis, nom, perdus) {
     const { PDFDict, PDFArray, PDFRef, PDFName, PDFStream } = PDFLib, ctx = lecteur.context;
     const garde = new Map(gardees.map(i => [lecteur.getPage(i).ref, i]));   // page → numéro (base 0) dans la source
@@ -68,13 +100,20 @@
       });
       if (restes.length < a.size()) page.set(PDFName.of('Annots'), ctx.obj(restes));
     }
-    const actif = d => {   // page ou annotation
-      const A = PDFName.of('A'), a = d.lookup(A);
+    const actif = d => {   // page ou annotation ; /PA : action de l'URL d'un lien (schéma : comme /A)
       if (d.has(PDFName.of('AA'))) { d.delete(PDFName.of('AA')); perdus.add('les actions et scripts'); }
-      if (!d.has(A)) return;
-      if (a instanceof PDFDict && ACTIONS_SURES.includes(String(a.get(PDFName.of('S'))))) {
+      for (const cle of CLES_ACTIONS) {
+        const A = PDFName.of(cle);
+        const a = d.lookup(A);
+        if (!d.has(A)) continue;
+        if (!(a instanceof PDFDict && ACTIONS_SURES.includes(String(a.get(PDFName.of('S')))))) { d.delete(A); perdus.add('les actions et scripts'); continue; }
         if (a.has(PDFName.of('Next'))) { a.delete(PDFName.of('Next')); perdus.add('les actions et scripts'); }
-      } else { d.delete(A); perdus.add('les actions et scripts'); }
+        if (String(a.get(PDFName.of('S'))) !== '/URI') continue;
+        const texte = lireAdresse(a), url = texte && MPDS.pdfLecture.adresse(texte);
+        // en hexadécimal : PDFString.of n'échappe ni « ( » ni « ) » ni « \\ », qu'une adresse validée peut contenir ; href est en ASCII
+        if (url) a.set(PDFName.of('URI'), PDFLib.PDFHexString.of([...url].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')));
+        else { d.delete(A); perdus.add('les liens vers des adresses autres que web (http, https) ou courriel (mailto)'); }
+      }
     };
     // annotations des pages gardées (références)
     const sur = new Set();
@@ -261,6 +300,7 @@
     const TYPE = PDFName.of('Type');
     const n = sortie.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFDict && String(o.get(TYPE)) === '/Page').length;
     if (n !== pages.length) throw new Error('le fichier contiendrait ' + n + ' pages au lieu de ' + pages.length + ' (référence vers une page retirée).');
+    controlerLiens(sortie);
     avisSource.forEach(a => avisFichier.push(a));
     if (perdus.size) { const l = [...perdus]; avisFichier.push('Non conservés dans le fichier exporté : ' + (l.length > 1 ? l.slice(0, -1).join(', ') + ' et ' : '') + l[l.length - 1] + '.'); }
     const octets = await sortie.save();

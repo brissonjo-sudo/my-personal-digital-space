@@ -880,3 +880,62 @@ test('revue Copilot (D) : champ signé sur une page convertie en image (caviarda
   expect(r.pageRetiree.erreur).toBeUndefined();
   expect(r.pageRetiree.avis).not.toContain('signature');   // page signée non exportée : rien à signaler
 });
+
+test('liens /URI : seuls http, https et mailto restent, réécrits sous la forme validée (hexadécimal, parenthèses comprises) ; /A et /PA ; avis', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, S, p1 } = await V.base();
+    const refuses = ['javascript:alert("S_URI_JS")', 'JaVaScRiPt:S_URI_CASSE', ' javascript:S_URI_ESPACE', 'jav\tascript:S_URI_TAB', 'file:///S_URI_FILE', 'data:text/html,S_URI_DATA', 'smb://S_URI_SMB/x', 'S_URI_RELATIF.html'];
+    const lien = (cle, uri, hex) => ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 10, 10], [cle]: { S: 'URI', URI: hex ? PDFLib.PDFHexString.fromText(uri) : S(uri) } }));
+    p1.node.set(N('Annots'), ctx.obj([
+      ...refuses.map(u => lien('A', u)), lien('PA', 'javascript:S_URI_PA'), lien('A', 'javascript:S_URI_HEX', true),
+      lien('A', 'HTTPS://Exemple.FR'), lien('A', 'https://exemple.fr/a)b(c?q=\\(', true), lien('A', 'mailto:a@b.fr'), lien('PA', 'https://pa.example/x'), lien('A', 'https://hex.example/', true),
+    ]));
+    // /URI de toutes les actions du fichier, lues objet par objet (directes comprises)
+    const uris = async o => {
+      const dc = await PDFLib.PDFDocument.load(o), r = [];
+      const voir = x => {
+        if (x instanceof PDFLib.PDFDict) { const u = x.get(N('URI')); if (u && u.decodeText) r.push(u.decodeText()); x.values().forEach(voir); }
+        else if (x instanceof PDFLib.PDFArray) x.asArray().forEach(voir);
+      };
+      dc.context.enumerateIndirectObjects().forEach(([, x]) => voir(x));
+      return [...new Set(r)].sort();
+    };
+    const pdfjs = async o => { const dc = await (await MPDS.pdfjs.ouvrir(o.slice().buffer)).promise; return (await (await dc.getPage(1)).getAnnotations()).map(a => a.url).filter(Boolean).sort(); };
+    const M = ['S_URI_JS', 'S_URI_CASSE', 'S_URI_ESPACE', 'S_URI_TAB', 'S_URI_FILE', 'S_URI_DATA', 'S_URI_SMB', 'S_URI_RELATIF', 'S_URI_PA', 'S_URI_HEX'];
+    const m = await V.deuxModes(await V.source(d), M), out = { source: V.restes(m.source).length };
+    for (const k of ['cav', 'ext']) out[k] = { erreur: m[k].erreur, restes: m[k].restes, avis: m[k].avis.join(' '), uris: await uris(m[k].octets), pdfjs: await pdfjs(m[k].octets) };
+    return out;
+  });
+  expect(r.source).toBe(10);   // témoin : chaque adresse refusée est dans la source
+  for (const k of ['cav', 'ext']) {
+    expect([k, r[k].erreur, r[k].restes]).toEqual([k, undefined, []]);
+    expect(r[k].avis).toContain('les liens vers des adresses autres que web (http, https) ou courriel (mailto)');
+    expect([k, r[k].uris]).toEqual([k, ['https://exemple.fr/', 'https://exemple.fr/a)b(c?q=\\(', 'https://hex.example/', 'https://pa.example/x', 'mailto:a@b.fr']]);
+    expect([k, r[k].pdfjs]).toEqual([k, ['https://exemple.fr/', 'https://exemple.fr/a)b(c?q=\\(', 'https://hex.example/', 'mailto:a@b.fr']]);   // fichier lisible ; /PA n'est pas un lien pour PDF.js
+  }
+});
+
+
+test('liens /URI : enregistrement de toutes les pages, vérification après copie', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { d, ctx, N, S, p1 } = await V.base();
+    const adresse = 'HTTP://Exemple.FR/a', canonique = 'http://exemple.fr/a';
+    const a = ctx.register(ctx.obj({ S: 'URI', URI: S(adresse) }));
+    const annot = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 10, 10], A: a }));
+    p1.node.set(N('Annots'), ctx.obj([annot]));
+    const src = await V.source(d), pages = [V.p(src, 0), V.p(src, 1)];
+    const { o, erreur } = await V.exp(pages);
+    if (!o) return { erreur };
+    const dc = await PDFLib.PDFDocument.load(o);
+    const lien = dc.getPage(0).node.lookup(N('Annots')).lookup(0).lookup(N('A')).lookup(N('URI'));
+    const originale = MPDS.pdfLecture.adresse;
+    let refuse;
+    try {
+      // Simule un contrôle final qui invalide la valeur copiée, sans modifier la source.
+      MPDS.pdfLecture.adresse = texte => texte === canonique ? null : originale(texte);
+      refuse = await V.exp(pages);
+    } finally { MPDS.pdfLecture.adresse = originale; }
+    return { pages: dc.getPageCount(), adresse: lien.decodeText(), refus: refuse.erreur, octetsRefuses: !!refuse.o };
+  });
+  expect(r).toEqual({ pages: 2, adresse: 'http://exemple.fr/a', refus: expect.stringContaining('Export refusé'), octetsRefuses: false });
+});
